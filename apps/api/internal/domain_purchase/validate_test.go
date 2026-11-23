@@ -56,3 +56,36 @@ func TestValidateDomainLength(t *testing.T) {
 		})
 	}
 }
+
+// Nama 2 huruf non-Latin dulu lolos cek premium karena panjang dihitung per
+// byte ("日本" = 6 byte), dan bentuk punycode-nya ASCII panjang. Kombinasi
+// syntax + length harus menolak semuanya sebelum invoice dibuat.
+func TestPremiumGateRejectsBypasses(t *testing.T) {
+	gate := func(d string) error {
+		if err := validateDomainSyntax(d); err != nil {
+			return err
+		}
+		return validateDomainLength(d)
+	}
+	for _, d := range []string{
+		"日本.id", "äb.co.id", "xn--wgv71a.id", "xn--b-zfa.co.id", // IDN
+		"abcd .id", "ab_cd.id", "abcde.id.", ".abcde.id", "abcde..id", // bentuk rusak
+		"-abcde.id", "abcde-.id", "ab--cdef.id", // tanda hubung terlarang
+		"nike.id", "ab.co.id", "ug.ac.id", // premium biasa
+	} {
+		if gate(d) == nil {
+			t.Errorf("%q lolos, harusnya ditolak", d)
+		}
+	}
+	for _, d := range []string{"nikes.id", "abc.co.id", "sdn-1.sch.id", "toko-buku.my.id", "sekolahku"} {
+		if err := gate(d); err != nil {
+			t.Errorf("%q ditolak: %v", d, err)
+		}
+	}
+}
+
+func TestValidateDomainLength_CountsCharactersNotBytes(t *testing.T) {
+	if validateDomainLength("äbcd.id") == nil {
+		t.Error("4 karakter (5 byte) harus tetap dianggap premium")
+	}
+}

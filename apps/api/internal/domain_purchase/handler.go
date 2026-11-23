@@ -355,6 +355,9 @@ func (h *Handler) Check(c *fiber.Ctx) error {
 	if req.Domain == "" {
 		return httpx.BadRequest(c, "domain kosong")
 	}
+	if err := validateDomainSyntax(req.Domain); err != nil {
+		return httpx.Err(c, fiber.StatusBadRequest, "domain_invalid", err.Error())
+	}
 
 	// api-registry (epp_direct mode) hanya terima FQDN. Kalau user cuma
 	// input SLD (mis. "myshop"), expand ke N FQDN dari zones catalog + fan-out

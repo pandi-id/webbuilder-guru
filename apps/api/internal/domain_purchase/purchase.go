@@ -102,6 +102,9 @@ func (h *Handler) Purchase(c *fiber.Ctx) error {
 	if req.Domain == "" || !strings.Contains(req.Domain, ".") {
 		return httpx.BadRequest(c, "domain full FQDN wajib (mis. myshop.id)")
 	}
+	if err := validateDomainSyntax(req.Domain); err != nil {
+		return httpx.Err(c, fiber.StatusBadRequest, "domain_invalid", err.Error())
+	}
 	// Blokir domain premium .id yang punya SLD terlalu pendek — reseller
 	// catalog hanya satu tier harga per TLD, jadi domain premium harus
 	// di-flow terpisah (manual oleh admin). Pesan error user-facing eksplisit
