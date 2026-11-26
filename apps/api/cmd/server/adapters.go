@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -210,6 +211,18 @@ func (a promosAdapter) Validate(ctx context.Context, code string, userID uuid.UU
 func (a promosAdapter) Redeem(ctx context.Context, promoID, userID, invoiceID uuid.UUID, discount int64) error {
 	_, err := a.svc.Redeem(ctx, promoID, userID, invoiceID, discount)
 	return err
+}
+
+func (a promosAdapter) Reserve(ctx context.Context, code string, userID uuid.UUID) (func(context.Context), error) {
+	r, err := a.svc.Reserve(ctx, code, userID)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) {
+		if err := r.Release(ctx); err != nil {
+			slog.Warn("promo: release voucher failed", "error", err)
+		}
+	}, nil
 }
 
 // --- walletDebiterAdapter: wallet_local.Repo → paymentgw.WalletDebiter ---

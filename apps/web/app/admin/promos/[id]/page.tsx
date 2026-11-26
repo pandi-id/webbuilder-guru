@@ -18,6 +18,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { VoucherSection } from "./VoucherSection";
 
 type Promo = {
   id: string;
@@ -35,6 +36,8 @@ type Promo = {
   max_uses_per_user: number;
   active: boolean;
   created_at: string;
+  is_voucher: boolean;
+  allowed_emails: string[];
 };
 
 type Redemption = {
@@ -125,21 +128,25 @@ export default function AdminPromoDetailPage() {
         )}
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <StatTile label="Total pakai" value={String(redemptions.length)} />
-        <StatTile
-          label="Diskon terserap"
-          value={formatIDR(totalDiscount)}
-        />
-        <StatTile
-          label="Sisa slot"
-          value={
-            promo.max_uses != null
-              ? `${Math.max(0, promo.max_uses - redemptions.length)} / ${promo.max_uses}`
-              : "∞"
-          }
-        />
-      </div>
+      {promo.is_voucher ? (
+        <VoucherSection promoId={promo.id} campaignCode={promo.code} />
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-3">
+          <StatTile label="Total pakai" value={String(redemptions.length)} />
+          <StatTile
+            label="Diskon terserap"
+            value={formatIDR(totalDiscount)}
+          />
+          <StatTile
+            label="Sisa slot"
+            value={
+              promo.max_uses != null
+                ? `${Math.max(0, promo.max_uses - redemptions.length)} / ${promo.max_uses}`
+                : "∞"
+            }
+          />
+        </div>
+      )}
 
       <Card>
         <CardHeader>
@@ -164,6 +171,13 @@ export default function AdminPromoDetailPage() {
           </Row>
           <Row label="Min subtotal">
             {promo.min_subtotal > 0 ? formatIDR(promo.min_subtotal) : "Tidak ada minimum"}
+          </Row>
+          <Row label="Jenis">{promo.is_voucher ? "Voucher (kode unik sekali pakai)" : "Kupon bersama"}</Row>
+          <Row label="Khusus email">
+            {promo.allowed_emails.length === 0
+              ? "Siapa saja"
+              : promo.allowed_emails.slice(0, 5).join(", ") +
+                (promo.allowed_emails.length > 5 ? ` dan ${promo.allowed_emails.length - 5} lainnya` : "")}
           </Row>
           <Row label="Max pakai per user">{promo.max_uses_per_user}</Row>
           {promo.valid_from && <Row label="Berlaku dari">{formatDate(promo.valid_from)}</Row>}

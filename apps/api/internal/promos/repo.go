@@ -46,6 +46,13 @@ type Promo struct {
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 	CreatedBy       *uuid.UUID `json:"created_by,omitempty"`
+	// IsVoucher — kampanye kode unik sekali pakai; Code di atas hanya nama
+	// kampanye/prefix dan tidak bisa dipakai langsung di checkout.
+	IsVoucher    bool `json:"is_voucher"`
+	VoucherCount int  `json:"voucher_count"`
+	// AllowedEmails — email lengkap atau domain ("@upi.edu"). Kosong = siapa
+	// saja. Kode voucher yang diikat ke email mengabaikan daftar ini.
+	AllowedEmails []string `json:"allowed_emails"`
 }
 
 type Redemption struct {
@@ -65,13 +72,24 @@ func NewRepo(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool} }
 
 const promoCols = `id, code, description, discount_type, discount_value, applies_to,
 	allowed_tlds, min_subtotal, max_discount, valid_from, valid_until,
-	max_uses, max_uses_per_user, active, created_at, updated_at, created_by`
+	max_uses, max_uses_per_user, active, created_at, updated_at, created_by, is_voucher, allowed_emails`
+
+// promoColsWithCount — dipakai list/detail admin yang menampilkan jumlah kode.
+const promoColsWithCount = promoCols +
+	`, (SELECT count(*) FROM promo_vouchers v WHERE v.promo_id = promo_codes.id)`
 
 func scanPromo(row pgx.Row, p *Promo) error {
 	return row.Scan(&p.ID, &p.Code, &p.Description, &p.DiscountType, &p.DiscountValue,
 		&p.AppliesTo, &p.AllowedTLDs, &p.MinSubtotal, &p.MaxDiscount,
 		&p.ValidFrom, &p.ValidUntil, &p.MaxUses, &p.MaxUsesPerUser,
-		&p.Active, &p.CreatedAt, &p.UpdatedAt, &p.CreatedBy)
+		&p.Active, &p.CreatedAt, &p.UpdatedAt, &p.CreatedBy, &p.IsVoucher, &p.AllowedEmails)
+}
+
+func scanPromoWithCount(row pgx.Row, p *Promo) error {
+	return row.Scan(&p.ID, &p.Code, &p.Description, &p.DiscountType, &p.DiscountValue,
+		&p.AppliesTo, &p.AllowedTLDs, &p.MinSubtotal, &p.MaxDiscount,
+		&p.ValidFrom, &p.ValidUntil, &p.MaxUses, &p.MaxUsesPerUser,
+		&p.Active, &p.CreatedAt, &p.UpdatedAt, &p.CreatedBy, &p.IsVoucher, &p.AllowedEmails, &p.VoucherCount)
 }
 
 // GetByCode — lookup case-insensitive. Return ErrNotFound kalau tidak ada.
@@ -88,9 +106,9 @@ func (r *Repo) GetByCode(ctx context.Context, code string) (*Promo, error) {
 }
 
 func (r *Repo) GetByID(ctx context.Context, id uuid.UUID) (*Promo, error) {
-	q := `SELECT ` + promoCols + ` FROM promo_codes WHERE id = $1`
+	q := `SELECT ` + promoColsWithCount + ` FROM promo_codes WHERE id = $1`
 	var p Promo
-	if err := scanPromo(r.pool.QueryRow(ctx, q, id), &p); err != nil {
+	if err := scanPromoWithCount(r.pool.QueryRow(ctx, q, id), &p); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -99,19 +117,29 @@ func (r *Repo) GetByID(ctx context.Context, id uuid.UUID) (*Promo, error) {
 	return &p, nil
 }
 
+// inactiveInvoiceStatuses — invoice yang tidak jadi dibayar. Pemakaiannya
+// tidak dihitung, supaya checkout yang ditinggal tidak menghanguskan jatah
+// promo user atau kode voucher.
+const inactiveInvoiceStatuses = `('expired', 'cancelled', 'refund')`
+
 // CountRedemptions — total redemptions untuk 1 promo.
 func (r *Repo) CountRedemptions(ctx context.Context, promoID uuid.UUID) (int, error) {
 	var n int
-	err := r.pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM promo_redemptions WHERE promo_id = $1`, promoID).Scan(&n)
+	err := r.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM promo_redemptions r
+		  JOIN invoices i ON i.id = r.invoice_id
+		 WHERE r.promo_id = $1 AND i.status NOT IN `+inactiveInvoiceStatuses,
+		promoID).Scan(&n)
 	return n, err
 }
 
 // CountRedemptionsByUser — redemptions untuk 1 promo oleh 1 user.
 func (r *Repo) CountRedemptionsByUser(ctx context.Context, promoID, userID uuid.UUID) (int, error) {
 	var n int
-	err := r.pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM promo_redemptions WHERE promo_id = $1 AND user_id = $2`,
+	err := r.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM promo_redemptions r
+		  JOIN invoices i ON i.id = r.invoice_id
+		 WHERE r.promo_id = $1 AND r.user_id = $2 AND i.status NOT IN `+inactiveInvoiceStatuses,
 		promoID, userID).Scan(&n)
 	return n, err
 }
@@ -176,7 +204,7 @@ func (r *Repo) InsertRedemption(ctx context.Context, rd *Redemption) error {
 
 // ListAdmin — semua promo untuk admin dashboard. Order: active dulu, terbaru dulu.
 func (r *Repo) ListAdmin(ctx context.Context) ([]Promo, error) {
-	q := `SELECT ` + promoCols + ` FROM promo_codes
+	q := `SELECT ` + promoColsWithCount + ` FROM promo_codes
 	      ORDER BY active DESC, created_at DESC`
 	rows, err := r.pool.Query(ctx, q)
 	if err != nil {
@@ -187,7 +215,7 @@ func (r *Repo) ListAdmin(ctx context.Context) ([]Promo, error) {
 	out := make([]Promo, 0)
 	for rows.Next() {
 		var p Promo
-		if err := scanPromo(rows, &p); err != nil {
+		if err := scanPromoWithCount(rows, &p); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -210,20 +238,22 @@ type CreateInput struct {
 	MaxUses         *int
 	MaxUsesPerUser  int
 	CreatedBy       *uuid.UUID
+	IsVoucher       bool
+	AllowedEmails   []string
 }
 
 func (r *Repo) Create(ctx context.Context, in CreateInput) (*Promo, error) {
 	q := `INSERT INTO promo_codes
 	      (code, description, discount_type, discount_value, applies_to,
 	       allowed_tlds, min_subtotal, max_discount, valid_from, valid_until,
-	       max_uses, max_uses_per_user, created_by)
-	      VALUES (UPPER($1), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+	       max_uses, max_uses_per_user, created_by, is_voucher, allowed_emails)
+	      VALUES (UPPER($1), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 	      RETURNING ` + promoCols
 	var p Promo
 	err := scanPromo(r.pool.QueryRow(ctx, q,
 		in.Code, in.Description, in.DiscountType, in.DiscountValue, in.AppliesTo,
 		in.AllowedTLDs, in.MinSubtotal, in.MaxDiscount, in.ValidFrom, in.ValidUntil,
-		in.MaxUses, in.MaxUsesPerUser, in.CreatedBy), &p)
+		in.MaxUses, in.MaxUsesPerUser, in.CreatedBy, in.IsVoucher, nonNil(in.AllowedEmails)), &p)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, ErrCodeTaken
@@ -248,6 +278,7 @@ type UpdateInput struct {
 	MaxUses         *int
 	MaxUsesPerUser  int
 	Active          bool
+	AllowedEmails   []string
 }
 
 func (r *Repo) Update(ctx context.Context, id uuid.UUID, in UpdateInput) (*Promo, error) {
@@ -264,6 +295,7 @@ func (r *Repo) Update(ctx context.Context, id uuid.UUID, in UpdateInput) (*Promo
 	         max_uses          = $11,
 	         max_uses_per_user = $12,
 	         active            = $13,
+	         allowed_emails    = $14,
 	         updated_at        = now()
 	      WHERE id = $1
 	      RETURNING ` + promoCols
@@ -271,7 +303,7 @@ func (r *Repo) Update(ctx context.Context, id uuid.UUID, in UpdateInput) (*Promo
 	err := scanPromo(r.pool.QueryRow(ctx, q,
 		id, in.Description, in.DiscountType, in.DiscountValue, in.AppliesTo,
 		in.AllowedTLDs, in.MinSubtotal, in.MaxDiscount, in.ValidFrom, in.ValidUntil,
-		in.MaxUses, in.MaxUsesPerUser, in.Active), &p)
+		in.MaxUses, in.MaxUsesPerUser, in.Active, nonNil(in.AllowedEmails)), &p)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
@@ -308,4 +340,20 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// nonNil — kolom TEXT[] NOT NULL menolak nil slice.
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// UserEmail — email akun + status verifikasinya, untuk promo khusus email.
+func (r *Repo) UserEmail(ctx context.Context, userID uuid.UUID) (email string, verified bool, err error) {
+	err = r.pool.QueryRow(ctx,
+		`SELECT LOWER(email), email_verified_at IS NOT NULL FROM users WHERE id = $1`, userID,
+	).Scan(&email, &verified)
+	return email, verified, err
 }

@@ -160,7 +160,7 @@ export function RenewDialog({
           {/* Promo code */}
           <div className="space-y-1.5">
             <Label htmlFor="renew-promo" className="text-xs">
-              Kode promo <span className="text-muted-foreground">(opsional)</span>
+              Kode promo / voucher <span className="text-muted-foreground">(opsional)</span>
             </Label>
             {promoDiscount > 0 ? (
               <div className="flex items-center gap-2 rounded-md border border-emerald-500/40 bg-emerald-50 px-3 py-2 text-sm dark:bg-emerald-950/30">

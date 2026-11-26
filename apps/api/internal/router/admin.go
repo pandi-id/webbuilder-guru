@@ -157,6 +157,10 @@ func MountAdmin(app *fiber.App, deps Deps) {
 		g.Patch("/promos/:id", deps.Promos.AdminUpdate)
 		g.Delete("/promos/:id", deps.Promos.AdminDelete)
 		g.Get("/promos/:id/redemptions", deps.Promos.AdminListRedemptions)
+		g.Post("/promos/:id/vouchers", deps.Promos.AdminGenerateVouchers)
+		g.Get("/promos/:id/vouchers/summary", deps.Promos.AdminVoucherSummary)
+		g.Get("/promos/:id/vouchers/export", deps.Promos.AdminExportVouchers)
+		g.Get("/promos/:id/vouchers", deps.Promos.AdminListVouchers)
 	}
 
 	// Zones catalog (Phase 1 self-sufficient) — TLD supported + verification rules.

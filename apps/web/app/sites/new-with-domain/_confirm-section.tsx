@@ -302,7 +302,7 @@ export function ConfirmSection(props: {
         {/* Promo code — opsional. Validate on-demand via backend. */}
         <div className="space-y-1.5">
           <Label htmlFor="promo" className="text-xs uppercase tracking-wider text-muted-foreground">
-            Kode promo <span className="normal-case text-muted-foreground/70">(opsional)</span>
+            Kode promo / voucher <span className="normal-case text-muted-foreground/70">(opsional)</span>
           </Label>
           {promoDiscount > 0 ? (
             <div className="flex items-center gap-2 rounded-md border border-emerald-500/40 bg-emerald-50 px-3 py-2 text-sm dark:bg-emerald-950/30">

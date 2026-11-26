@@ -19,6 +19,7 @@
 package domain_purchase
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -62,15 +63,15 @@ type purchaseReq struct {
 
 // purchaseCreatedResp — response.
 type purchaseCreatedResp struct {
-	JobID       string `json:"job_id"`      // = invoice_id string (single source of truth)
-	InvoiceID   string `json:"invoice_id"`
-	Domain      string `json:"domain"`
-	Status      string `json:"status"`      // "pending_payment"
-	PaymentURL  string `json:"payment_url,omitempty"`   // gateway redirect (kosong untuk manual_bank)
+	JobID        string `json:"job_id"` // = invoice_id string (single source of truth)
+	InvoiceID    string `json:"invoice_id"`
+	Domain       string `json:"domain"`
+	Status       string `json:"status"`                 // "pending_payment"
+	PaymentURL   string `json:"payment_url,omitempty"`  // gateway redirect (kosong untuk manual_bank)
 	Instructions string `json:"instructions,omitempty"` // manual_bank markdown
-	Total       int64  `json:"total"`       // IDR minor unit — total setelah PPN
-	Currency    string `json:"currency"`
-	DueAt       string `json:"due_at"`      // RFC3339
+	Total        int64  `json:"total"`                  // IDR minor unit — total setelah PPN
+	Currency     string `json:"currency"`
+	DueAt        string `json:"due_at"` // RFC3339
 }
 
 // Purchase — Phase A checkout. Bikin invoice + payment charge lokal;
@@ -226,7 +227,8 @@ func (h *Handler) Purchase(c *fiber.Ctx) error {
 		promoID       uuid.UUID
 		promoDiscount int64
 	)
-	if promoCode := strings.TrimSpace(req.PromoCode); promoCode != "" {
+	req.PromoCode = strings.ToUpper(strings.TrimSpace(req.PromoCode))
+	if promoCode := req.PromoCode; promoCode != "" {
 		if h.promos == nil {
 			return httpx.Err(c, fiber.StatusServiceUnavailable, "promo_disabled",
 				"Fitur promo belum aktif di server.")
@@ -238,6 +240,17 @@ func (h *Handler) Purchase(c *fiber.Ctx) error {
 		}
 		promoID = pid
 		promoDiscount = disc
+	}
+
+	// Voucher sekali pakai diklaim di sini, setelah semua validasi lolos,
+	// supaya kegagalan validasi tidak menahan kode milik orang lain.
+	var releasePromo func(context.Context)
+	if req.PromoCode != "" {
+		release, err := h.promos.Reserve(c.Context(), req.PromoCode, owner.ID)
+		if err != nil {
+			return httpx.Err(c, fiber.StatusBadRequest, "promo_invalid", err.Error())
+		}
+		releasePromo = release
 	}
 
 	// Create invoice — service apply PPN via settings.
@@ -254,6 +267,9 @@ func (h *Handler) Purchase(c *fiber.Ctx) error {
 		PromoDiscount: promoDiscount,
 	})
 	if err != nil {
+		if releasePromo != nil {
+			releasePromo(c.Context())
+		}
 		slog.Error("purchase: create invoice failed",
 			"user_id", owner.ID, "domain", req.Domain, "error", err)
 		return httpx.Internal(c, "gagal membuat invoice")

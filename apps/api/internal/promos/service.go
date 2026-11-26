@@ -23,6 +23,10 @@ var (
 	ErrTLDMismatch    = errors.New("promo tidak berlaku untuk TLD ini")
 	ErrMinSubtotal    = errors.New("total invoice kurang dari minimum promo")
 	ErrInvalidCode    = errors.New("kode promo tidak dikenal")
+
+	ErrVoucherOtherEmail = errors.New("kode voucher ini terdaftar untuk email lain")
+	ErrEmailNotAllowed   = errors.New("kode ini khusus untuk email yang terdaftar di program")
+	ErrEmailNotVerified  = errors.New("verifikasi email akun Anda dulu untuk memakai kode ini (cek kotak masuk, atau masuk dengan Google/e.id)")
 )
 
 // Service wraps repo + provides validate/apply logic.
@@ -45,6 +49,8 @@ type ValidateInput struct {
 type ValidateResult struct {
 	Promo    *Promo
 	Discount int64 // IDR minor unit, sudah di-clamp ke max_discount + subtotal
+	// Voucher — terisi kalau kode yang dimasukkan adalah kode voucher unik.
+	Voucher *Voucher
 }
 
 // Validate — check semua constraint promo. Return ValidateResult kalau lolos,
@@ -54,11 +60,29 @@ func (s *Service) Validate(ctx context.Context, in ValidateInput) (*ValidateResu
 	if code == "" {
 		return nil, ErrInvalidCode
 	}
-	p, err := s.repo.GetByCode(ctx, code)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) {
+	// Voucher dicek lebih dulu: kodenya unik per orang, sedangkan kode
+	// kampanye voucher sendiri tidak boleh dipakai langsung.
+	var voucher *Voucher
+	var p *Promo
+	v, err := s.repo.GetVoucherByCode(ctx, code)
+	switch {
+	case err == nil:
+		if !v.Available {
+			return nil, ErrVoucherUsed
+		}
+		voucher = v
+		if p, err = s.repo.GetByID(ctx, v.PromoID); err != nil {
+			return nil, err
+		}
+	case errors.Is(err, ErrNotFound):
+		p, err = s.repo.GetByCode(ctx, code)
+		if errors.Is(err, ErrNotFound) || (err == nil && p.IsVoucher) {
 			return nil, ErrInvalidCode
 		}
+		if err != nil {
+			return nil, err
+		}
+	default:
 		return nil, err
 	}
 	if !p.Active {
@@ -70,6 +94,10 @@ func (s *Service) Validate(ctx context.Context, in ValidateInput) (*ValidateResu
 	}
 	if p.ValidUntil != nil && now.After(*p.ValidUntil) {
 		return nil, ErrExpired
+	}
+
+	if err := s.checkEmail(ctx, in.UserID, p, voucher); err != nil {
+		return nil, err
 	}
 
 	// Kind gate.
@@ -121,7 +149,38 @@ func (s *Service) Validate(ctx context.Context, in ValidateInput) (*ValidateResu
 
 	// Hitung diskon.
 	discount := calculateDiscount(p, in.Subtotal)
-	return &ValidateResult{Promo: p, Discount: discount}, nil
+	return &ValidateResult{Promo: p, Discount: discount, Voucher: voucher}, nil
+}
+
+// Reservation — klaim voucher selama checkout. Nil untuk kode promo biasa.
+type Reservation struct {
+	repo      *Repo
+	voucherID uuid.UUID
+}
+
+// Release — kembalikan voucher kalau invoice gagal dibuat. Aman untuk nil.
+func (r *Reservation) Release(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	return r.repo.ReleaseVoucher(ctx, r.voucherID)
+}
+
+// Reserve — klaim atomik kode voucher tepat sebelum invoice dibuat. Validate
+// saja tidak cukup: dua checkout bersamaan bisa sama-sama lolos cek. Kode
+// promo biasa (dipakai banyak orang) tidak direservasi → (nil, nil).
+func (s *Service) Reserve(ctx context.Context, code string, userID uuid.UUID) (*Reservation, error) {
+	v, err := s.repo.GetVoucherByCode(ctx, strings.ToUpper(strings.TrimSpace(code)))
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.ReserveVoucher(ctx, v.ID, userID); err != nil {
+		return nil, err
+	}
+	return &Reservation{repo: s.repo, voucherID: v.ID}, nil
 }
 
 // Redeem — insert redemption row. Race protection lewat unique(invoice_id):
@@ -163,4 +222,47 @@ func calculateDiscount(p *Promo, subtotal int64) int64 {
 		d = 0
 	}
 	return d
+}
+
+// checkEmail — kode yang diikat ke email hanya untuk akun itu; kode lain
+// mengikuti allowed_emails kampanye. Email wajib terverifikasi karena akun
+// bisa dibuat tanpa verifikasi: tanpa syarat ini orang lain cukup mendaftar
+// memakai email peserta yang belum punya akun.
+func (s *Service) checkEmail(ctx context.Context, userID uuid.UUID, p *Promo, v *Voucher) error {
+	bound := v != nil && v.Email != ""
+	if !bound && len(p.AllowedEmails) == 0 {
+		return nil
+	}
+	email, verified, err := s.repo.UserEmail(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if bound && email != v.Email {
+		return ErrVoucherOtherEmail
+	}
+	if !bound && !EmailAllowed(email, p.AllowedEmails) {
+		return ErrEmailNotAllowed
+	}
+	if !verified {
+		return ErrEmailNotVerified
+	}
+	return nil
+}
+
+// EmailAllowed — entri "@upi.edu" cocok dengan domain persis (subdomain
+// seperti @student.upi.edu harus didaftarkan sendiri); entri lain = email utuh.
+func EmailAllowed(email string, allowed []string) bool {
+	email = strings.ToLower(strings.TrimSpace(email))
+	at := strings.LastIndex(email, "@")
+	for _, a := range allowed {
+		a = strings.ToLower(strings.TrimSpace(a))
+		if strings.HasPrefix(a, "@") {
+			if at >= 0 && email[at:] == a {
+				return true
+			}
+		} else if email == a {
+			return true
+		}
+	}
+	return false
 }

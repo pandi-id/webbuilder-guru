@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import Link from "next/link";
-import { AlertCircle, Eye, Loader2, Pencil, Plus, Tag, Trash2 } from "lucide-react";
+import { AlertCircle, Eye, Loader2, Pencil, Plus, Tag, Ticket, Trash2 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { splitEmails } from "./_emails";
 
 type Promo = {
   id: string;
@@ -47,6 +49,9 @@ type Promo = {
   active: boolean;
   created_at: string;
   updated_at: string;
+  is_voucher: boolean;
+  voucher_count: number;
+  allowed_emails: string[];
 };
 
 export default function AdminPromosPage() {
@@ -93,8 +98,8 @@ export default function AdminPromosPage() {
             <h1 className="text-2xl font-bold tracking-tight">Promo</h1>
           </div>
           <p className="text-sm text-muted-foreground">
-            Kupon diskon untuk register / renew domain. Diaktifkan user via
-            input di wizard checkout.
+            Kupon diskon dan voucher sekali pakai untuk register / renew
+            domain. Dimasukkan user di wizard checkout.
           </p>
         </div>
         <Button onClick={() => setCreating(true)} className="gap-1.5">
@@ -136,7 +141,14 @@ export default function AdminPromosPage() {
                 {items.map((p) => (
                   <TableRow key={p.id}>
                     <TableCell>
-                      <div className="font-mono font-semibold">{p.code}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-semibold">{p.code}</span>
+                        {p.is_voucher && (
+                          <Badge variant="secondary" className="gap-1 text-[10px]">
+                            <Ticket className="size-3" /> Voucher
+                          </Badge>
+                        )}
+                      </div>
                       {p.description && (
                         <div className="mt-0.5 text-xs text-muted-foreground">
                           {p.description}
@@ -167,7 +179,13 @@ export default function AdminPromosPage() {
                       )}
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      Total: {p.max_uses ?? "∞"} · Per-user: {p.max_uses_per_user}
+                      {p.is_voucher
+                        ? `${p.voucher_count.toLocaleString("id-ID")} kode unik`
+                        : `Total: ${p.max_uses ?? "∞"}`}{" "}
+                      · Per-user: {p.max_uses_per_user}
+                      {p.allowed_emails.length > 0 && (
+                        <div className="mt-0.5">Khusus {p.allowed_emails.length} email/domain</div>
+                      )}
                     </TableCell>
                     <TableCell>
                       {p.active ? (
@@ -253,6 +271,9 @@ function PromoDialog({
     max_uses: initial?.max_uses?.toString() ?? "",
     max_uses_per_user: initial?.max_uses_per_user ?? 1,
     active: initial?.active ?? true,
+    is_voucher: initial?.is_voucher ?? false,
+    voucher_count: 100,
+    allowed_emails: (initial?.allowed_emails ?? []).join("\n"),
   });
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -279,6 +300,9 @@ function PromoDialog({
         max_uses: form.max_uses ? Number(form.max_uses) : undefined,
         max_uses_per_user: Number(form.max_uses_per_user) || 1,
         active: form.active,
+        allowed_emails: splitEmails(form.allowed_emails),
+        // Jenis kampanye tidak bisa diubah setelah dibuat.
+        ...(isEdit ? {} : { is_voucher: form.is_voucher, voucher_count: form.is_voucher ? Number(form.voucher_count) || 0 : 0 }),
       };
       if (isEdit) {
         await api(`/api/v1/admin/promos/${initial!.id}`, {
@@ -306,7 +330,7 @@ function PromoDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{isEdit ? "Edit Promo" : "Tambah Promo"}</DialogTitle>
           <DialogDescription>
@@ -315,18 +339,61 @@ function PromoDialog({
         </DialogHeader>
 
         <form onSubmit={onSubmit} className="space-y-4">
+          {!isEdit && (
+            <div className="rounded-md border bg-muted/30 p-3">
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.is_voucher}
+                  onChange={(e) => setForm({ ...form, is_voucher: e.target.checked })}
+                  className="mt-0.5 size-4 rounded border"
+                />
+                <span>
+                  <span className="font-medium">Kampanye voucher (kode unik sekali pakai)</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    Sistem membuat banyak kode berbeda, masing-masing hanya bisa dipakai untuk
+                    satu transaksi. Cocok untuk dibagikan ke peserta pelatihan.
+                  </span>
+                </span>
+              </label>
+              {form.is_voucher && (
+                <div className="mt-3 space-y-1.5 sm:w-1/2">
+                  <Label htmlFor="voucher_count">Jumlah kode</Label>
+                  <Input
+                    id="voucher_count"
+                    type="number"
+                    min="1"
+                    max="5000"
+                    value={form.voucher_count}
+                    onChange={(e) => setForm({ ...form, voucher_count: Number(e.target.value) })}
+                    required
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Maksimal 5.000 sekali buat. Bisa ditambah nanti dari halaman detail.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label htmlFor="code">Kode</Label>
+              <Label htmlFor="code">{form.is_voucher ? "Kode kampanye" : "Kode"}</Label>
               <Input
                 id="code"
                 value={form.code}
                 onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
                 required
                 disabled={isEdit}
-                placeholder="mis. WELCOME10"
+                placeholder={form.is_voucher ? "mis. GURUBDG" : "mis. WELCOME10"}
                 className="font-mono uppercase"
               />
+              {form.is_voucher && !isEdit && (
+                <p className="text-[11px] text-muted-foreground">
+                  Jadi awalan kode, mis. {form.code || "GURUBDG"}-7K2M-QX4P. Kode kampanye
+                  sendiri tidak bisa dipakai di checkout. Huruf/angka saja, 2–16 karakter.
+                </p>
+              )}
               {isEdit && (
                 <p className="text-[11px] text-muted-foreground">
                   Kode tidak bisa diubah. Hapus + buat baru kalau perlu.
@@ -487,6 +554,27 @@ function PromoDialog({
                 }
               />
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="allowed_emails">
+              Khusus email / domain{" "}
+              <span className="text-xs text-muted-foreground">(opsional)</span>
+            </Label>
+            <Textarea
+              id="allowed_emails"
+              value={form.allowed_emails}
+              onChange={(e) => setForm({ ...form, allowed_emails: e.target.value })}
+              placeholder={"@upi.edu\nbudi@gmail.com"}
+              rows={3}
+              className="font-mono text-sm"
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Satu per baris. Awali dengan @ untuk satu domain (mis. @upi.edu; subdomain
+              didaftarkan sendiri). Kosong = siapa saja. Pemakai wajib sudah memverifikasi
+              email akunnya.
+              {form.is_voucher && " Kode voucher yang diikat ke email tertentu mengabaikan daftar ini."}
+            </p>
           </div>
 
           {err && (

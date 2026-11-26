@@ -5,6 +5,10 @@
 //     GET    /api/v1/admin/promos/:id       — detail
 //     PATCH  /api/v1/admin/promos/:id       — update
 //     DELETE /api/v1/admin/promos/:id       — delete
+//     POST   /api/v1/admin/promos/:id/vouchers          — tambah kode voucher
+//     GET    /api/v1/admin/promos/:id/vouchers          — daftar kode (paginated)
+//     GET    /api/v1/admin/promos/:id/vouchers/summary  — ringkasan status
+//     GET    /api/v1/admin/promos/:id/vouchers/export   — CSV semua kode
 //   User:
 //     POST   /api/v1/promos/validate        — validate code (dipakai wizard preview)
 
@@ -12,6 +16,8 @@ package promos
 
 import (
 	"errors"
+	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -68,12 +74,63 @@ type promoWriteReq struct {
 	MaxUses         *int       `json:"max_uses,omitempty"`
 	MaxUsesPerUser  int        `json:"max_uses_per_user"`
 	Active          bool       `json:"active"`
+	// Hanya saat create: kampanye voucher + jumlah kode awal.
+	IsVoucher    bool `json:"is_voucher"`
+	VoucherCount int  `json:"voucher_count"`
+	// Email lengkap atau "@domain"; kosong = siapa saja.
+	AllowedEmails []string `json:"allowed_emails"`
 }
+
+var (
+	emailRe       = regexp.MustCompile(`^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$`)
+	emailDomainRe = regexp.MustCompile(`^@[a-z0-9.\-]+\.[a-z]{2,}$`)
+)
+
+// normalizeEmails — lowercase, buang kosong/dobel, tolak format salah.
+// allowDomain=true menerima entri "@domain" (daftar kampanye), false hanya
+// email utuh (kode per email). Return pesan error user-facing kalau ada yang salah.
+func normalizeEmails(in []string, allowDomain bool) ([]string, string) {
+	out := make([]string, 0, len(in))
+	seen := map[string]bool{}
+	var bad []string
+	for _, raw := range in {
+		e := strings.ToLower(strings.TrimSpace(raw))
+		if e == "" || seen[e] {
+			continue
+		}
+		seen[e] = true
+		if emailRe.MatchString(e) || (allowDomain && emailDomainRe.MatchString(e)) {
+			out = append(out, e)
+		} else {
+			bad = append(bad, raw)
+		}
+	}
+	if len(bad) > 0 {
+		if len(bad) > 5 {
+			bad = append(bad[:5], fmt.Sprintf("dan %d lainnya", len(bad)-5))
+		}
+		return nil, "format email tidak valid: " + strings.Join(bad, ", ")
+	}
+	if len(out) > MaxVouchersPerBatch {
+		return nil, fmt.Sprintf("maksimal %d email", MaxVouchersPerBatch)
+	}
+	return out, ""
+}
+
+// voucherPrefixRe — kode kampanye voucher jadi prefix "PREFIX-XXXX-XXXX",
+// jadi dibatasi huruf/angka supaya kode yang dibagikan tetap rapi.
+var voucherPrefixRe = regexp.MustCompile(`^[A-Z0-9]{2,16}$`)
 
 func (r promoWriteReq) validate() (string, bool) {
 	code := strings.ToUpper(strings.TrimSpace(r.Code))
 	if code == "" {
 		return "code wajib", false
+	}
+	if r.IsVoucher && !voucherPrefixRe.MatchString(code) {
+		return "kode kampanye voucher hanya huruf/angka, 2–16 karakter (jadi awalan kode voucher)", false
+	}
+	if r.VoucherCount < 0 || r.VoucherCount > MaxVouchersPerBatch {
+		return "jumlah kode voucher 0–5000 per sekali buat", false
 	}
 	if r.DiscountType != DiscountPercent && r.DiscountType != DiscountFixed {
 		return "discount_type harus 'percent' atau 'fixed'", false
@@ -121,6 +178,20 @@ func (h *Handler) AdminCreate(c *fiber.Ctx) error {
 	if req.AllowedTLDs == nil {
 		req.AllowedTLDs = []string{}
 	}
+	allowed, msg := normalizeEmails(req.AllowedEmails, true)
+	if msg != "" {
+		return httpx.BadRequest(c, msg)
+	}
+	code := strings.ToUpper(strings.TrimSpace(req.Code))
+	if !req.IsVoucher {
+		taken, err := h.repo.VoucherCodeExists(c.Context(), code)
+		if err != nil {
+			return httpx.Internal(c, err.Error())
+		}
+		if taken {
+			return httpx.Err(c, fiber.StatusConflict, "code_taken", "Kode promo sudah dipakai sebagai kode voucher")
+		}
+	}
 	p, err := h.repo.Create(c.Context(), CreateInput{
 		Code:            strings.ToUpper(strings.TrimSpace(req.Code)),
 		Description:     strings.TrimSpace(req.Description),
@@ -135,12 +206,21 @@ func (h *Handler) AdminCreate(c *fiber.Ctx) error {
 		MaxUses:         req.MaxUses,
 		MaxUsesPerUser:  req.MaxUsesPerUser,
 		CreatedBy:       createdBy,
+		IsVoucher:       req.IsVoucher,
+		AllowedEmails:   allowed,
 	})
 	if err != nil {
 		if errors.Is(err, ErrCodeTaken) {
 			return httpx.Err(c, fiber.StatusConflict, "code_taken", "Kode promo sudah dipakai")
 		}
 		return httpx.Internal(c, err.Error())
+	}
+	if req.IsVoucher && req.VoucherCount > 0 {
+		if _, err := h.repo.GenerateVouchers(c.Context(), p.ID, p.Code, req.VoucherCount); err != nil {
+			return httpx.Err(c, fiber.StatusInternalServerError, "voucher_generate_failed",
+				"Kampanye dibuat, tetapi pembuatan kode gagal: "+err.Error()+". Tambahkan kode dari halaman detail.")
+		}
+		p.VoucherCount = req.VoucherCount
 	}
 	return httpx.Created(c, p)
 }
@@ -163,6 +243,10 @@ func (h *Handler) AdminUpdate(c *fiber.Ctx) error {
 	if req.AllowedTLDs == nil {
 		req.AllowedTLDs = []string{}
 	}
+	allowed, msg := normalizeEmails(req.AllowedEmails, true)
+	if msg != "" {
+		return httpx.BadRequest(c, msg)
+	}
 	p, err := h.repo.Update(c.Context(), id, UpdateInput{
 		Description:     strings.TrimSpace(req.Description),
 		DiscountType:    req.DiscountType,
@@ -176,6 +260,7 @@ func (h *Handler) AdminUpdate(c *fiber.Ctx) error {
 		MaxUses:         req.MaxUses,
 		MaxUsesPerUser:  req.MaxUsesPerUser,
 		Active:          req.Active,
+		AllowedEmails:   allowed,
 	})
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -248,9 +333,14 @@ func (h *Handler) Validate(c *fiber.Ctx) error {
 	if err != nil {
 		return httpx.Err(c, fiber.StatusBadRequest, "promo_invalid", err.Error())
 	}
+	code := res.Promo.Code
+	if res.Voucher != nil {
+		code = res.Voucher.Code
+	}
 	return httpx.OK(c, fiber.Map{
-		"code":        res.Promo.Code,
+		"code":        code,
 		"description": res.Promo.Description,
 		"discount":    res.Discount,
+		"is_voucher":  res.Voucher != nil,
 	})
 }

@@ -178,6 +178,10 @@ type PromoValidator interface {
 	// setelah invoice created supaya invoice_id available. Idempotent via
 	// unique(invoice_id).
 	Redeem(ctx context.Context, promoID, userID, invoiceID uuid.UUID, discount int64) error
+	// Reserve — klaim atomik kode voucher sekali pakai tepat sebelum invoice
+	// dibuat (Validate saja bisa lolos untuk dua checkout bersamaan). Kode
+	// promo biasa tidak direservasi. release() dipanggil kalau invoice gagal.
+	Reserve(ctx context.Context, code string, userID uuid.UUID) (release func(context.Context), err error)
 }
 
 // SetProviderFactory inject DNS provider factory. Kalau nil, tryAttachToDNS

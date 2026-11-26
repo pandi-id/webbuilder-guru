@@ -10,6 +10,7 @@
 package domain_purchase
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -141,7 +142,8 @@ func (h *Handler) Renew(c *fiber.Ctx) error {
 		promoID       uuid.UUID
 		promoDiscount int64
 	)
-	if promoCode := strings.TrimSpace(req.PromoCode); promoCode != "" {
+	req.PromoCode = strings.ToUpper(strings.TrimSpace(req.PromoCode))
+	if promoCode := req.PromoCode; promoCode != "" {
 		if h.promos == nil {
 			return httpx.Err(c, fiber.StatusServiceUnavailable, "promo_disabled",
 				"Fitur promo belum aktif di server.")
@@ -153,6 +155,17 @@ func (h *Handler) Renew(c *fiber.Ctx) error {
 		}
 		promoID = pid
 		promoDiscount = disc
+	}
+
+	// Voucher sekali pakai diklaim di sini, setelah semua validasi lolos,
+	// supaya kegagalan validasi tidak menahan kode milik orang lain.
+	var releasePromo func(context.Context)
+	if req.PromoCode != "" {
+		release, err := h.promos.Reserve(c.Context(), req.PromoCode, owner.ID)
+		if err != nil {
+			return httpx.Err(c, fiber.StatusBadRequest, "promo_invalid", err.Error())
+		}
+		releasePromo = release
 	}
 
 	// Invoice.
@@ -167,6 +180,9 @@ func (h *Handler) Renew(c *fiber.Ctx) error {
 		PromoDiscount: promoDiscount,
 	})
 	if err != nil {
+		if releasePromo != nil {
+			releasePromo(c.Context())
+		}
 		slog.Error("renew: create invoice failed",
 			"user_id", owner.ID, "domain", domain, "error", err)
 		return httpx.Internal(c, "gagal membuat invoice")
