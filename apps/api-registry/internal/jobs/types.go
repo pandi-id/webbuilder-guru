@@ -65,6 +65,10 @@ type Job struct {
 	ResultBody      []byte     `json:"result_body,omitempty"`      // JSON — provider response
 	ErrorMessage    string     `json:"error_message,omitempty"`    // kalau failed
 	ErrorCode       string     `json:"error_code,omitempty"`
+	// Checkpoint — keadaan registry sebelum perintah dijalankan (renew: exDate
+	// lama, RFC3339). Dipakai percobaan ulang untuk mendeteksi bahwa percobaan
+	// sebelumnya ternyata sudah diproses registry.
+	Checkpoint      string     `json:"checkpoint,omitempty"`
 	Attempts        int        `json:"attempts"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
@@ -90,6 +94,7 @@ type UpdateInput struct {
 	ErrorMessage  *string
 	ErrorCode     *string
 	Attempts      *int
+	Checkpoint    *string
 }
 
 // ListFilter — query param untuk browse jobs.
@@ -111,7 +116,19 @@ type Store interface {
 	// Idempotency: kalau IdempotencyKey sudah pernah dipakai untuk kind sama,
 	// return job existing (bukan create dobel). Nil = no existing.
 	FindByIdempotencyKey(ctx context.Context, kind Kind, key string) (*Job, error)
+	// Claim — cek + ambil job per idempotency key secara atomik (lihat ClaimResult).
+	Claim(ctx context.Context, in CreateInput) (*Job, ClaimResult, error)
 }
+
+// ClaimResult — keputusan Claim untuk satu idempotency key.
+type ClaimResult int
+
+const (
+	ClaimNew    ClaimResult = iota // key baru → jalankan
+	ClaimRetry                     // percobaan sebelumnya gagal → jalankan lagi (Attempts++)
+	ClaimReplay                    // sudah sukses → JANGAN jalankan, pakai ResultBody
+	ClaimBusy                      // masih berjalan di request lain
+)
 
 // NewID — helper generate UUID untuk job ID. Exposed supaya caller test
 // bisa fake generator.

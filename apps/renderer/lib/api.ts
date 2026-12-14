@@ -257,7 +257,8 @@ async function fetchJsonOrThrow<T>(path: string, revalidateSec = 5): Promise<T |
 export type SiteLookup =
   | { kind: "found"; site: Site }
   | { kind: "not_found"; reason: "site_not_published" | "no_site_for_host" | "unknown" }
-  | { kind: "suspended"; reason: "site_suspended" | "domain_suspended" };
+  | { kind: "suspended"; reason: "site_suspended" | "domain_suspended" }
+  | { kind: "expired" };
 
 export async function lookupSiteByHost(host: string): Promise<SiteLookup> {
   // revalidateSec=0 → cache:"no-store". Site lookup wajib hit backend tiap
@@ -276,6 +277,9 @@ export async function lookupSiteByHost(host: string): Promise<SiteLookup> {
       reason: r.code === "domain_suspended" ? "domain_suspended" : "site_suspended",
     };
   }
+  // 410 = domain lewat masa tenggang / dihapus registry. Seperti 451, harus
+  // berhenti menyajikan konten — bukan "domain belum terhubung".
+  if (r.status === 410) return { kind: "expired" };
   // 5xx / network / timeout → throw ke error boundary. Jangan treat sebagai
   // "domain belum terhubung" (misleading — backend yang nganggur, bukan
   // domain-nya yang salah).

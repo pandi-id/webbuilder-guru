@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/webbuilder/api-registry/internal/httpx"
@@ -43,6 +45,8 @@ func mapErr(c *fiber.Ctx, err error) error {
 	slog.Error("domains: request failed",
 		"path", c.Path(), "method", c.Method(), "err", err.Error())
 	switch {
+	case errors.Is(err, jobs.ErrInProgress):
+		return httpx.Err(c, fiber.StatusConflict, "in_progress", err.Error())
 	case errors.Is(err, provider.ErrNotFound):
 		return httpx.NotFound(c, err.Error())
 	case errors.Is(err, provider.ErrConflict):
@@ -132,7 +136,7 @@ func (h *Handler) Register(c *fiber.Ctx) error {
 	}
 
 	var res *provider.RegisterResponse
-	err := h.tracker.Track(c.Context(), jobs.CreateInput{
+	replay, err := h.tracker.TrackIdempotent(c.Context(), jobs.CreateInput{
 		Kind:           jobs.KindRegister,
 		Domain:         req.Domain,
 		ExternalUserID: req.ExternalUserID,
@@ -153,6 +157,9 @@ func (h *Handler) Register(c *fiber.Ctx) error {
 	if err != nil {
 		return mapErr(c, err)
 	}
+	if replay != nil {
+		return replayResponse(c, replay)
+	}
 	return httpx.Accepted(c, res)
 }
 
@@ -171,14 +178,14 @@ func (h *Handler) Renew(c *fiber.Ctx) error {
 	}
 
 	var res *provider.RegisterResponse
-	err := h.tracker.Track(c.Context(), jobs.CreateInput{
+	replay, err := h.tracker.TrackIdempotent(c.Context(), jobs.CreateInput{
 		Kind:           jobs.KindRenew,
 		Domain:         name,
 		ExternalUserID: req.ExternalUserID,
 		IdempotencyKey: req.IdempotencyKey,
 		RequestBody:    mustJSON(req),
 	}, func(ctx context.Context, job *jobs.Job) error {
-		r, err := h.provider.RenewDomain(ctx, name, req)
+		r, err := h.renewOnce(ctx, name, req, job)
 		if err != nil {
 			return err
 		}
@@ -192,7 +199,58 @@ func (h *Handler) Renew(c *fiber.Ctx) error {
 	if err != nil {
 		return mapErr(c, err)
 	}
+	if replay != nil {
+		return replayResponse(c, replay)
+	}
 	return httpx.Accepted(c, res)
+}
+
+// renewOnce — domain:renew yang aman diulang dengan key yang sama. Percobaan
+// pertama mencatat exDate sebelum renew; percobaan ulang (setelah gagal yang
+// bisa jadi ambigu, mis. timeout) membandingkan exDate sekarang dengan
+// catatan itu. Kalau sudah bertambah, renew sebelumnya ternyata masuk dan
+// tidak dikirim lagi — tanpa ini satu pembayaran bisa memperpanjang dua kali.
+func (h *Handler) renewOnce(ctx context.Context, name string, req provider.RenewRequest, job *jobs.Job) (*provider.RegisterResponse, error) {
+	if job == nil {
+		return h.provider.RenewDomain(ctx, name, req)
+	}
+	if job.Checkpoint != "" && job.Attempts > 1 {
+		prev, perr := time.Parse(time.RFC3339, job.Checkpoint)
+		info, ierr := h.provider.InfoDomain(ctx, name)
+		if perr == nil && ierr == nil && info != nil && alreadyRenewed(prev, info.ExpiresAt, req.Years) {
+			slog.Info("domains: renew sebelumnya sudah masuk registry, tidak dikirim ulang",
+				"domain", name, "prev_exdate", prev, "exdate", info.ExpiresAt, "job_id", job.ID)
+			return &provider.RegisterResponse{
+				JobID:  "epp_renew_" + strings.ToLower(name) + "_" + info.ExpiresAt.UTC().Format("20060102"),
+				Status: "active",
+			}, nil
+		}
+	}
+	if job.Checkpoint == "" {
+		info, err := h.provider.InfoDomain(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		h.tracker.SetCheckpoint(ctx, job.ID, info.ExpiresAt.UTC().Format(time.RFC3339))
+	}
+	return h.provider.RenewDomain(ctx, name, req)
+}
+
+// alreadyRenewed — exDate registry sudah mencapai exDate lama + years
+// (toleransi 1 hari untuk pembulatan tanggal di registry).
+func alreadyRenewed(prev, now time.Time, years int) bool {
+	return !now.Before(prev.AddDate(years, 0, 0).Add(-24 * time.Hour))
+}
+
+// replayResponse — jawaban untuk key yang sudah sukses: hasil yang sama
+// dengan percobaan pertama, bukan eksekusi ulang ke registry.
+func replayResponse(c *fiber.Ctx, body []byte) error {
+	var res provider.RegisterResponse
+	_ = json.Unmarshal(body, &res)
+	if res.Status == "" {
+		res.Status = "active"
+	}
+	return httpx.Accepted(c, &res)
 }
 
 // Status — GET /v1/domains/register/:job_id/status

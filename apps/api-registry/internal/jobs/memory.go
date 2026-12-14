@@ -38,18 +38,55 @@ func NewMemoryStore(capacity int) *MemoryStore {
 }
 
 // Create — insert job baru. Kalau IdempotencyKey provided + sudah ada,
-// return existing (idempotent behavior).
+// return existing (idempotent behavior). Cek + insert di bawah satu lock
+// supaya dua request bersamaan dengan key sama tidak sama-sama membuat job.
 func (s *MemoryStore) Create(ctx context.Context, in CreateInput) (*Job, error) {
-	// Cek idempotency dulu (di luar lock write supaya cepat kalau hit).
-	if in.IdempotencyKey != "" {
-		if existing, _ := s.FindByIdempotencyKey(ctx, in.Kind, in.IdempotencyKey); existing != nil {
-			return existing, nil
-		}
-	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if existing := s.byKeyLocked(in); existing != nil {
+		return copyJob(existing), nil
+	}
+	return copyJob(s.insertLocked(in)), nil
+}
 
+// staleRunning — job "running" selama ini dianggap macet (request mati di
+// tengah jalan) dan boleh diambil alih, supaya key tidak terkunci selamanya.
+const staleRunning = 10 * time.Minute
+
+func (s *MemoryStore) Claim(ctx context.Context, in CreateInput) (*Job, ClaimResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job := s.byKeyLocked(in)
+	if job == nil {
+		return copyJob(s.insertLocked(in)), ClaimNew, nil
+	}
+	switch {
+	case job.Status == StatusSucceeded:
+		return copyJob(job), ClaimReplay, nil
+	case job.Status == StatusRunning && time.Since(job.UpdatedAt) < staleRunning:
+		return copyJob(job), ClaimBusy, nil
+	}
+	now := time.Now().UTC()
+	job.Status = StatusRunning
+	job.Attempts++
+	job.ErrorMessage, job.ErrorCode = "", ""
+	job.CompletedAt, job.DurationMs = nil, 0
+	job.UpdatedAt = now
+	return copyJob(job), ClaimRetry, nil
+}
+
+func (s *MemoryStore) byKeyLocked(in CreateInput) *Job {
+	if in.IdempotencyKey == "" {
+		return nil
+	}
+	id, ok := s.idemIdx[idemKey(in.Kind, in.IdempotencyKey)]
+	if !ok {
+		return nil
+	}
+	return s.jobs[id]
+}
+
+func (s *MemoryStore) insertLocked(in CreateInput) *Job {
 	now := time.Now().UTC()
 	job := &Job{
 		ID:             NewID(),
@@ -67,12 +104,11 @@ func (s *MemoryStore) Create(ctx context.Context, in CreateInput) (*Job, error) 
 	if in.IdempotencyKey != "" {
 		s.idemIdx[idemKey(in.Kind, in.IdempotencyKey)] = job.ID
 	}
-
 	// Evict kalau overflow — buang yang paling lama.
 	if len(s.jobs) > s.maxKeep {
 		s.evictOldest(len(s.jobs) - s.maxKeep)
 	}
-	return copyJob(job), nil
+	return job
 }
 
 func (s *MemoryStore) Get(ctx context.Context, id string) (*Job, error) {
@@ -106,6 +142,9 @@ func (s *MemoryStore) Update(ctx context.Context, id string, patch UpdateInput) 
 	}
 	if len(patch.ResultBody) > 0 {
 		job.ResultBody = cloneBytes(patch.ResultBody)
+	}
+	if patch.Checkpoint != nil {
+		job.Checkpoint = *patch.Checkpoint
 	}
 	if patch.ErrorMessage != nil {
 		job.ErrorMessage = *patch.ErrorMessage

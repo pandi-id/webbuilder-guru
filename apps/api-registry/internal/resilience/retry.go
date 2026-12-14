@@ -63,13 +63,30 @@ func IsTransient(err error) bool {
 		// Wrap `UpstreamError` bisa dari network (Status=0) atau HTTP 5xx.
 		var upErr *provider.UpstreamError
 		if errors.As(err, &upErr) {
-			// Retry network error (Status=0) + 5xx.
-			return upErr.Status == 0 || upErr.Status >= 500
+			return transientStatus(upErr.Status)
 		}
 		return true
 	}
 	// Unknown error → assume transient (safe default untuk resilient behavior).
 	return true
+}
+
+// transientStatus — Status berisi kode HTTP (mode wrapper) atau kode result
+// EPP (>= 1000). Kode EPP 2xxx lain bersifat deterministik (policy, status
+// domain, billing): mengulangnya hanya membuang kuota dan membuka circuit.
+func transientStatus(status int) bool {
+	switch {
+	case status == 0: // network / timeout
+		return true
+	case status >= 1000:
+		switch status {
+		case 2400, 2500, 2501, 2502: // command failed / session closed
+			return true
+		}
+		return false
+	default:
+		return status >= 500
+	}
 }
 
 // Retry — execute fn dengan exponential backoff. Return last error kalau

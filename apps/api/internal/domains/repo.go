@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/webbuilder/api/internal/sites"
 )
 
 // MaxDomainsPerSite = 1 per konsep produk "1 domain = 1 situs". Dulu 3 (era
@@ -150,16 +152,19 @@ func (r *Repo) IsAllowed(ctx context.Context, hostname string) (bool, error) {
 			SELECT count(*) FROM domains
 			 WHERE hostname = $1 AND status = 'verified'
 		) + (
-			-- (b) Domain EPP-registered yang sudah active di registry.
+			-- (b) Domain EPP-registered. 'expired' tetap boleh (halaman
+			-- "domain kedaluwarsa" butuh HTTPS) sampai lewat DomainDropAfter;
+			-- 'deleted' = sudah lepas dari registry.
 			SELECT count(*) FROM registered_domains
-			 WHERE name = $1 AND status = 'active'
+			 WHERE name = $1 AND status IN ('active', 'expired')
+			   AND (expires_at IS NULL OR expires_at > now() - make_interval(secs => $2))
 		) + (
 			-- (c) BYO .id via NS delegation. Drifting still issues certs — the
 			-- user may be mid-propagation; suspended/disconnected do not.
 			SELECT count(*) FROM site_byo_domains
 			 WHERE hostname = $1 AND status IN ('verified','drifting')
 		)
-	`, hostname).Scan(&n)
+	`, hostname, sites.DomainDropAfter.Seconds()).Scan(&n)
 	return n > 0, err
 }
 

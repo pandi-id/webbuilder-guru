@@ -33,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { RenewDialog } from "@/components/domains/RenewDialog";
+import { domainLifecycle } from "@/components/domains/lifecycle";
 
 type Purchase = {
   job_id: string;
@@ -51,6 +52,7 @@ type Purchase = {
   client_id?: string;
   client_name?: string;
   client_email?: string;
+  registry_statuses?: string[];
   // contact_id + registered_at + last_renewed_at di-populate dari tabel
   // domains (aggregate view), bukan dari purchases table. Bantu tampilkan
   // detail domain tanpa second fetch.
@@ -72,6 +74,7 @@ type DomainRow = {
   client_id?: string;
   client_name?: string;
   client_email?: string;
+  registry_statuses?: string[];
 };
 
 const STATUS_LABEL: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "success" }> = {
@@ -80,7 +83,7 @@ const STATUS_LABEL: Record<string, { label: string; variant: "default" | "second
   pending_document: { label: "Menunggu dokumen", variant: "secondary" as const },
   pending_provisioning: { label: "Diproses registrar", variant: "secondary" as const },
   failed: { label: "Gagal", variant: "destructive" as const },
-  expired: { label: "Kadaluwarsa", variant: "destructive" as const },
+  expired: { label: "Kedaluwarsa", variant: "destructive" as const },
   // Cancelled = user batalkan checkout sebelum bayar (mis. close payment
   // gateway tab, atau job di-cancel via admin). Terminal — no action needed.
   cancelled: { label: "Dibatalkan", variant: "secondary" as const },
@@ -226,7 +229,7 @@ export function DomainsList({
         <>
           {grouped.active.length > 0 && (
             <Section
-              title="Aktif"
+              title="Domain terdaftar"
               count={grouped.active.length}
               icon={CheckCircle2}
               iconClass="text-emerald-600"
@@ -359,10 +362,17 @@ function ActiveRow({
   // (yang sudah handle "active + no site" branch dengan TemplatePicker).
   const needsTemplate = p.kind === "register" && !p.site_id;
   const owner = ownerLabel(p);
+  const life = domainLifecycle(p.status, p.expires_at, p.registry_statuses);
+  const iconTone =
+    life.variant === "success"
+      ? "from-emerald-50 to-emerald-100 text-emerald-600 ring-emerald-100"
+      : life.variant === "warning"
+      ? "from-amber-50 to-amber-100 text-amber-600 ring-amber-100"
+      : "from-red-50 to-red-100 text-red-600 ring-red-100";
   return (
     <li className="group flex flex-wrap items-center gap-3 rounded-xl border border-transparent bg-background px-3 py-3 transition hover:border-border hover:bg-muted/40 sm:px-4">
-      {/* Avatar-style icon — gradient background mengikuti status (hijau emerald untuk aktif) */}
-      <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-50 to-emerald-100 text-emerald-600 ring-1 ring-emerald-100">
+      {/* Avatar-style icon — gradient background mengikuti status domain */}
+      <span className={`inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ring-1 ${iconTone}`}>
         <Globe2 className="size-5" />
       </span>
 
@@ -374,9 +384,9 @@ function ActiveRow({
           >
             {p.domain}
           </Link>
-          <Badge variant="success" className="gap-1 text-[10px]">
-            <span className="size-1.5 rounded-full bg-emerald-500" />
-            Aktif
+          <Badge variant={life.variant} className="gap-1 text-[10px]" title={life.hint}>
+            {life.key === "active" && <span className="size-1.5 rounded-full bg-emerald-500" />}
+            {life.label}
           </Badge>
           {needsTemplate && (
             <Badge variant="warning" className="gap-1 text-[10px]">
@@ -416,9 +426,15 @@ function ActiveRow({
           variant="outline"
           size="sm"
           onClick={onRenew}
-          disabled={isRenewing}
+          disabled={isRenewing || !life.renewable}
           className="gap-1.5"
-          title={isRenewing ? "Perpanjangan sedang berjalan" : "Perpanjang domain"}
+          title={
+            isRenewing
+              ? "Perpanjangan sedang berjalan"
+              : !life.renewable
+              ? life.hint
+              : "Perpanjang domain"
+          }
         >
           <RefreshCw className="size-3.5" />
           Perpanjang
@@ -556,6 +572,7 @@ function domainToPurchase(d: DomainRow): Purchase {
     client_id: d.client_id,
     client_name: d.client_name,
     client_email: d.client_email,
+    registry_statuses: d.registry_statuses,
   };
 }
 

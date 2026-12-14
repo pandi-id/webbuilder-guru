@@ -53,6 +53,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
+import { domainLifecycle } from "@/components/domains/lifecycle";
 import { ExportDomainsDialog } from "./ExportDomainsDialog";
 
 type Row = {
@@ -68,6 +69,7 @@ type Row = {
   user_email: string;
   user_name: string;
   purchased_by?: string | null;
+  registry_statuses?: string[];
 };
 
 type Stats = {
@@ -78,7 +80,8 @@ type Stats = {
 const STATUS_OPTIONS = [
   { value: "all", label: "Semua status" },
   { value: "active", label: "Aktif" },
-  { value: "expired", label: "Kadaluwarsa" },
+  { value: "expired", label: "Kedaluwarsa" },
+  { value: "deleted", label: "Dihapus registry" },
   { value: "suspended", label: "Suspended" },
 ];
 
@@ -89,17 +92,6 @@ const EXPIRING_OPTIONS = [
   { value: "30", label: "≤ 30 hari" },
   { value: "90", label: "≤ 90 hari" },
 ];
-
-function statusVariant(s: string): "success" | "destructive" | "secondary" {
-  if (s === "active") return "success";
-  if (s === "expired" || s === "suspended") return "destructive";
-  return "secondary";
-}
-
-function statusLabel(s: string): string {
-  const found = STATUS_OPTIONS.find((o) => o.value === s);
-  return found?.label ?? s;
-}
 
 export default function AdminDomainsPage() {
   const [page, setPage] = useState(1);
@@ -467,9 +459,14 @@ export default function AdminDomainsPage() {
                         </div>
                       </TableCell>
                       <TableCell className="align-top">
-                        <Badge variant={statusVariant(r.status)} className="text-xs">
-                          {statusLabel(r.status)}
-                        </Badge>
+                        {(() => {
+                          const life = domainLifecycle(r.status, r.expires_at, r.registry_statuses);
+                          return (
+                            <Badge variant={life.variant} className="text-xs" title={life.hint}>
+                              {life.label}
+                            </Badge>
+                          );
+                        })()}
                       </TableCell>
                       <TableCell className="align-top">
                         {r.site_id ? (

@@ -51,6 +51,18 @@ func (p *Provider) Shutdown() error {
 // wrap — helper untuk semua Provider method. Ambil breaker per op, cek
 // circuit + retry.
 func (p *Provider) wrap(ctx context.Context, op string, fn func() error) error {
+	return p.wrapWith(ctx, op, p.cfg.Retry, fn)
+}
+
+// wrapOnce — breaker tanpa retry, untuk perintah yang tidak idempoten di
+// registry (domain:create, domain:renew). Error jaringan di sana ambigu:
+// registry bisa sudah memproses, dan mengulang = domain diperpanjang dua
+// kali. Pengulangan diserahkan ke pemanggil lewat idempotency key.
+func (p *Provider) wrapOnce(ctx context.Context, op string, fn func() error) error {
+	return p.wrapWith(ctx, op, RetryConfig{MaxAttempts: 1}, fn)
+}
+
+func (p *Provider) wrapWith(ctx context.Context, op string, retryCfg RetryConfig, fn func() error) error {
 	if !p.cfg.Enabled {
 		return fn()
 	}
@@ -65,7 +77,7 @@ func (p *Provider) wrap(ctx context.Context, op string, fn func() error) error {
 	}
 
 	// Wrap fn dengan record ke breaker + metrics.
-	err := Retry(ctx, p.cfg.Retry, fn)
+	err := Retry(ctx, retryCfg, fn)
 	if err == nil {
 		b.RecordSuccess()
 		return nil
@@ -84,7 +96,11 @@ func (p *Provider) wrap(ctx context.Context, op string, fn func() error) error {
 			slog.Warn("resilience: circuit tripped open",
 				"operation", op, "provider", p.inner.Name(), "err", err)
 		}
+		return err
 	}
+	// Error deterministik = registry menjawab. Tanpa ini probe half-open yang
+	// dijawab 409/400 tidak tercatat dan circuit tertahan sampai restart.
+	b.RecordSuccess()
 	return err
 }
 
@@ -121,11 +137,8 @@ func (p *Provider) ListDomains(ctx context.Context, f provider.ListDomainsFilter
 }
 
 func (p *Provider) RegisterDomain(ctx context.Context, req provider.RegisterRequest) (*provider.RegisterResponse, error) {
-	// SPECIAL: register dengan idempotency key SAFE di-retry karena
-	// registrar dedup by key. Tanpa key, retry bisa dobel-charge —
-	// consumer wajib provide key (handler enforce). Di sini kita trust.
 	var res *provider.RegisterResponse
-	err := p.wrap(ctx, "register_domain", func() error {
+	err := p.wrapOnce(ctx, "register_domain", func() error {
 		r, err := p.inner.RegisterDomain(ctx, req)
 		res = r
 		return err
@@ -135,7 +148,7 @@ func (p *Provider) RegisterDomain(ctx context.Context, req provider.RegisterRequ
 
 func (p *Provider) RenewDomain(ctx context.Context, name string, req provider.RenewRequest) (*provider.RegisterResponse, error) {
 	var res *provider.RegisterResponse
-	err := p.wrap(ctx, "renew_domain", func() error {
+	err := p.wrapOnce(ctx, "renew_domain", func() error {
 		r, err := p.inner.RenewDomain(ctx, name, req)
 		res = r
 		return err

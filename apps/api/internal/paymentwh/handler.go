@@ -47,6 +47,7 @@ type Handler struct {
 	invoicesSvc *invoices.Service
 	invoicesRepo *invoices.Repo
 	onPaid      Callback // nil-safe
+	onExpired   func(ctx context.Context) (int, error) // nil-safe
 }
 
 func NewHandler(reg *paymentgw.Registry, svc *invoices.Service, repo *invoices.Repo) *Handler {
@@ -55,6 +56,12 @@ func NewHandler(reg *paymentgw.Registry, svc *invoices.Service, repo *invoices.R
 
 // SetPaidCallback — inject downstream trigger (mis. domain_purchase).
 func (h *Handler) SetPaidCallback(fn Callback) { h.onPaid = fn }
+
+// SetExpiredCallback — dipanggil saat gateway melaporkan transaksi kedaluwarsa,
+// supaya pembelian yang menunggunya ikut berakhir tanpa menunggu sweeper.
+func (h *Handler) SetExpiredCallback(fn func(ctx context.Context) (int, error)) {
+	h.onExpired = fn
+}
 
 // POST /webhooks/payment/:code — main entry.
 //
@@ -127,9 +134,15 @@ func (h *Handler) Receive(c *fiber.Ctx) error {
 		"provider_ref", event.ProviderRefID,
 	)
 
+	// Gateway menyatakan transaksi kedaluwarsa (terminal): akhiri invoice +
+	// pembelian sekarang. Invoice yang sudah paid dibiarkan (MarkExpired menolak).
+	if event.Status == paymentgw.StatusExpired {
+		h.expireFromGateway(c.Context(), code, event.OrderID)
+	}
+
 	// Non-success events (pending/failed/expired) — log + 200. Kita tidak
 	// mark invoice pending (sudah unpaid), tidak mark failed karena user
-	// bisa retry payment. Kalau expire, scheduler yang handle (bukan webhook).
+	// bisa retry payment.
 	if event.Status != paymentgw.StatusSuccess {
 		metrics.Default.CounterInc(metricWebhooksReceived,
 			"Payment webhook hits by outcome",
@@ -200,4 +213,22 @@ func (h *Handler) Receive(c *fiber.Ctx) error {
 		map[string]string{"code": code, "result": "processed"},
 	)
 	return c.SendStatus(fiber.StatusOK)
+}
+
+func (h *Handler) expireFromGateway(ctx context.Context, code, orderID string) {
+	invID, err := uuid.Parse(orderID)
+	if err != nil {
+		return
+	}
+	if err := h.invoicesSvc.MarkExpired(ctx, invID); err != nil {
+		if !errors.Is(err, invoices.ErrInvalidStatus) && !errors.Is(err, invoices.ErrNotFound) {
+			slog.Warn("payment webhook: expire invoice gagal", "code", code, "invoice_id", invID, "error", err)
+		}
+		return
+	}
+	if h.onExpired != nil {
+		if _, err := h.onExpired(ctx); err != nil {
+			slog.Warn("payment webhook: expire pembelian gagal", "code", code, "invoice_id", invID, "error", err)
+		}
+	}
 }

@@ -62,3 +62,12 @@ func TestDomainUpdateNameservers_PassesV2Validation(t *testing.T) {
 		t.Fatalf("Validate: %v", err)
 	}
 }
+
+// Vektor yang sama dengan apps/api/internal/registrar/handle_test.go: apps/api
+// menghitung ulang handle ini untuk memastikan registrant domain milik user.
+func TestDeriveHandle_MatchesWebBuilder(t *testing.T) {
+	got, err := deriveHandleFromExternalID("6D1F0C4E-6A55-4F1E-9A51-6C0DE0000001")
+	if err != nil || got != "WB6d1f0c4e6a554f" {
+		t.Errorf("handle = %q, %v", got, err)
+	}
+}

@@ -43,13 +43,15 @@ type Domain struct {
 	DNSZoneID           string
 	DNSProvider         string     // 'cloudflare' | 'dnscloud'
 	DNSProviderConfigID *uuid.UUID // sticky — reconciler/retry MUST use this config
+	// RegistryStatuses — status EPP terakhir dari sinkron registry (ok, clientHold, …).
+	RegistryStatuses []string
 }
 
 const domainCols = `id, user_id, purchased_by, name, contact_id, expires_at,
 	registered_at, last_renewed_at, status, site_id, registrar_job_id,
 	created_at, updated_at,
 	dns_attach_status, dns_attach_error, dns_attach_at, dns_zone_id,
-	dns_provider, dns_provider_config_id`
+	dns_provider, dns_provider_config_id, registry_statuses`
 
 // effectiveSiteIDSQL — site_id dengan fallback ke domain_purchases.
 // `registered_domains.site_id` historis tidak selalu di-populate (templates
@@ -71,7 +73,7 @@ const domainColsWithSiteFallback = `rd.id, rd.user_id, rd.purchased_by, rd.name,
 	` + effectiveSiteIDSQL + ` AS site_id,
 	rd.registrar_job_id, rd.created_at, rd.updated_at,
 	rd.dns_attach_status, rd.dns_attach_error, rd.dns_attach_at, rd.dns_zone_id,
-	rd.dns_provider, rd.dns_provider_config_id`
+	rd.dns_provider, rd.dns_provider_config_id, rd.registry_statuses`
 
 func scanDomain(row pgx.Row, d *Domain) error {
 	return row.Scan(
@@ -79,7 +81,7 @@ func scanDomain(row pgx.Row, d *Domain) error {
 		&d.RegisteredAt, &d.LastRenewedAt, &d.Status, &d.SiteID, &d.RegistrarJobID,
 		&d.CreatedAt, &d.UpdatedAt,
 		&d.DNSAttachStatus, &d.DNSAttachError, &d.DNSAttachAt, &d.DNSZoneID,
-		&d.DNSProvider, &d.DNSProviderConfigID,
+		&d.DNSProvider, &d.DNSProviderConfigID, &d.RegistryStatuses,
 	)
 }
 
@@ -128,6 +130,9 @@ func (r *Repo) UpdateDomainExpiry(ctx context.Context, name string, expiresAt ti
 		UPDATE registered_domains SET
 			expires_at      = $2,
 			last_renewed_at = now(),
+			-- Renew sukses = domain hidup lagi di registry; tanpa ini status
+			-- "expired" hasil sinkron tetap mematikan situs sampai sync berikutnya.
+			status          = CASE WHEN status IN ('expired', 'deleted') THEN 'active' ELSE status END,
 			updated_at      = now()
 		 WHERE name = $1
 	`, name, expiresAt)
@@ -148,6 +153,7 @@ func (r *Repo) ExtendDomainExpiry(ctx context.Context, name string, years int) e
 		UPDATE registered_domains SET
 			expires_at      = COALESCE(expires_at, now()) + make_interval(years => $2),
 			last_renewed_at = now(),
+			status          = CASE WHEN status IN ('expired', 'deleted') THEN 'active' ELSE status END,
 			updated_at      = now()
 		 WHERE name = $1
 	`, name, years)
@@ -388,7 +394,7 @@ func (r *Repo) AdminListDomains(ctx context.Context, f AdminDomainFilter) ([]Adm
 			rd.id, rd.user_id, rd.purchased_by, rd.name, rd.contact_id, rd.expires_at,
 			rd.registered_at, rd.last_renewed_at, rd.status,
 			` + effectiveSiteIDSQL + ` AS site_id, rd.registrar_job_id,
-			rd.created_at, rd.updated_at,
+			rd.created_at, rd.updated_at, rd.registry_statuses,
 			COALESCE(u.email, ''), COALESCE(u.name, '')
 		FROM registered_domains rd
 		LEFT JOIN users u ON u.id = rd.user_id ` + where + `
@@ -406,7 +412,7 @@ func (r *Repo) AdminListDomains(ctx context.Context, f AdminDomainFilter) ([]Adm
 		if err := rows.Scan(
 			&a.ID, &a.UserID, &a.PurchasedBy, &a.Name, &a.ContactID, &a.ExpiresAt,
 			&a.RegisteredAt, &a.LastRenewedAt, &a.Status, &a.SiteID, &a.RegistrarJobID,
-			&a.CreatedAt, &a.UpdatedAt,
+			&a.CreatedAt, &a.UpdatedAt, &a.RegistryStatuses,
 			&a.OwnerEmail, &a.OwnerName,
 		); err != nil {
 			return nil, 0, err

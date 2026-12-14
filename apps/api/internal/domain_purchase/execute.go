@@ -9,8 +9,10 @@
 //   → update Purchase status
 //
 // Idempotent: kalau webhook di-retry, ExecuteAfterPayment cek Purchase.Status;
-// kalau sudah 'active', no-op. Registrar API-registry sudah idempotent via
-// domain object identity (EPP 2302 kalau exist → treat sukses).
+// kalau sudah 'active', no-op. api-registry menahan eksekusi ganda per
+// idempotency key (= invoice.ID): key yang sudah sukses di-replay, yang masih
+// berjalan dijawab 409 in_progress, dan 2302 dianggap sukses hanya kalau
+// registrant-nya kontak user ini.
 
 package domain_purchase
 
@@ -73,10 +75,14 @@ func (h *Handler) ExecuteAfterPayment(ctx context.Context, inv *invoices.Invoice
 		kind = KindRegister // default
 	}
 
-	// Idempotency: kalau job_id ada + purchase local sudah active, skip.
-	// Terjadi kalau webhook double-fire (provider retry policy).
-	if jobID != "" {
-		if p, err := h.repo.GetByJobIDAny(ctx, jobID); err == nil && p != nil && p.Status == StatusActive {
+	// Idempotency: purchase local sudah active → skip (webhook double-fire,
+	// mark-paid admin berulang). Alur sekarang memakai invoice.ID sebagai
+	// job_id; metadata job_id hanya ada di invoice lama.
+	for _, key := range []string{inv.ID.String(), jobID} {
+		if key == "" {
+			continue
+		}
+		if p, err := h.repo.GetByJobIDAny(ctx, key); err == nil && p != nil && p.Status == StatusActive {
 			slog.Info("execute_after_payment: skip (sudah active)",
 				"job_id", jobID, "domain", domain)
 			metrics.Default.CounterInc(metricExecuteAfterPayment,
@@ -140,12 +146,7 @@ func (h *Handler) executeRegister(
 		)
 		slog.Error("execute_after_payment: RegisterDomainDirect gagal",
 			"invoice_id", inv.ID, "domain", domain, "error", err)
-		// Mark local purchase failed kalau ada.
-		if pMeta := parseInvoiceMetadata(inv.Metadata); stringFromMeta(pMeta, "job_id") != "" {
-			jobID := stringFromMeta(pMeta, "job_id")
-			_, _ = h.repo.UpdateStatus(ctx, jobID, StatusFailed, err.Error(), nil)
-		}
-		return fmt.Errorf("EPP register: %w", err)
+		return h.executeFailed(ctx, inv, idemKey, "EPP register", err)
 	}
 
 	// Sukses. Purchase row sudah ada (created di purchase.go dengan
@@ -214,11 +215,9 @@ func (h *Handler) executeRegister(
 		slog.Error("execute_after_payment: upsert domain gagal",
 			"domain", domain, "error", err)
 	}
-	// Juga sync expires_at ke purchase row supaya list/dashboard yg masih
-	// baca dari domain_purchases tetap up-to-date — hanya nilai registry.
-	if infoErr == nil && info != nil && d.ExpiresAt != nil {
-		exp := *d.ExpiresAt
-		_, _ = h.repo.UpdateStatus(ctx, idemKey, StatusActive, "", &exp)
+	// Notifier + banner dashboard membaca domain_purchases.expires_at.
+	if err := h.repo.SyncPurchaseExpiry(ctx, domain); err != nil {
+		slog.Warn("execute_after_payment: sync expiry pembelian gagal", "domain", domain, "error", err)
 	}
 
 	// Trigger Cloudflare auto-attach best-effort — same pattern dengan
@@ -253,13 +252,7 @@ func (h *Handler) executeRenew(
 		)
 		slog.Error("execute_after_payment: RenewDomainDirect gagal",
 			"invoice_id", inv.ID, "domain", domain, "error", err)
-		// Mark local purchase failed supaya frontend polling detect + retry
-		// button aktif. Parity dengan executeRegister (line ~144).
-		if pMeta := parseInvoiceMetadata(inv.Metadata); stringFromMeta(pMeta, "job_id") != "" {
-			jobID := stringFromMeta(pMeta, "job_id")
-			_, _ = h.repo.UpdateStatus(ctx, jobID, StatusFailed, err.Error(), nil)
-		}
-		return fmt.Errorf("EPP renew: %w", err)
+		return h.executeFailed(ctx, inv, idemKey, "EPP renew", err)
 	}
 	// Update row existing (created di renew.go dengan RegistrarJobID = idemKey).
 	// Fallback create kalau row belum ada (edge webhook path).
@@ -295,9 +288,6 @@ func (h *Handler) executeRenew(
 	var syncErr error
 	if infoOK {
 		syncErr = h.repo.UpdateDomainExpiry(ctx, domain, info.ExpiresAt)
-		// Sync juga ke purchase row (kind=renew) buat konsistensi.
-		exp := info.ExpiresAt
-		_, _ = h.repo.UpdateStatus(ctx, idemKey, StatusActive, "", &exp)
 	} else {
 		slog.Warn("execute_after_payment: info domain (renew) gagal, perpanjang perkiraan",
 			"domain", domain, "error", infoErr)
@@ -332,6 +322,11 @@ func (h *Handler) executeRenew(
 		slog.Warn("execute_after_payment: update domain expiry gagal",
 			"domain", domain, "error", syncErr)
 	}
+	// Termasuk baris register lama: tanpa ini pemilik tetap menerima email
+	// "akan expire" dengan tanggal sebelum perpanjangan.
+	if err := h.repo.SyncPurchaseExpiry(ctx, domain); err != nil {
+		slog.Warn("execute_after_payment: sync expiry pembelian gagal", "domain", domain, "error", err)
+	}
 
 	metrics.Default.CounterInc(metricExecuteAfterPayment,
 		"EPP execute triggers after invoice paid",
@@ -340,6 +335,32 @@ func (h *Handler) executeRenew(
 	slog.Info("execute_after_payment: renew success",
 		"invoice_id", inv.ID, "job_id", resp.JobID, "domain", domain)
 	return nil
+}
+
+// ErrExecuteInProgress — eksekusi lain untuk invoice yang sama masih berjalan
+// di api-registry (webhook dikirim ulang, Retry bersamaan). Bukan kegagalan.
+var ErrExecuteInProgress = errors.New("eksekusi untuk invoice ini masih diproses")
+
+// executeFailed — catat gagal + alasan pada baris pembelian supaya user melihat
+// status gagal dan tombol Coba lagi, bukan "Menunggu pembayaran" selamanya.
+func (h *Handler) executeFailed(ctx context.Context, inv *invoices.Invoice, jobKey, op string, err error) error {
+	var apiErr *registrar.APIError
+	if errors.As(err, &apiErr) && apiErr.Code == "in_progress" {
+		return ErrExecuteInProgress
+	}
+	if mErr := h.repo.MarkFailed(ctx, jobKey, failureReason(err)); mErr != nil {
+		slog.Error("execute_after_payment: tandai gagal gagal", "job_id", jobKey, "error", mErr)
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+// failureReason — alasan yang tampil di halaman status pembelian.
+func failureReason(err error) string {
+	var apiErr *registrar.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == 409 {
+		return "Domain sudah terdaftar atas nama pihak lain. Hubungi admin untuk pengembalian dana."
+	}
+	return "Registrasi di registry gagal: " + err.Error()
 }
 
 // --- metadata helpers ---

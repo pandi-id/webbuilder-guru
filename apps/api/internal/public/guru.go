@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/webbuilder/api/internal/articles"
 	"github.com/webbuilder/api/internal/httpx"
+	"github.com/webbuilder/api/internal/sites"
 	"github.com/webbuilder/api/internal/learning"
 	"github.com/webbuilder/api/internal/responses"
 )
@@ -306,6 +307,21 @@ func (h *GuruHandler) TeacherDirectory(c *fiber.Ctx) error {
 	return httpx.OK(c, httpx.MakePaginated(items, p, total))
 }
 
+// directoryVisibleSQL — situs ditangguhkan, atau yang domainnya sudah lewat
+// masa tenggang / dihapus registry / ditangguhkan, tidak dipajang. Tanpa ini
+// direktori platform menautkan domain mati yang bisa dipungut pihak lain
+// (mis. situs judi). graceParam = placeholder sites.DomainGrace (detik).
+func directoryVisibleSQL(graceParam string) string {
+	return `s.suspended_at IS NULL
+		  AND NOT EXISTS (
+		      SELECT 1 FROM domain_purchases dp
+		        JOIN registered_domains rd ON rd.name = dp.domain
+		       WHERE dp.site_id = s.id AND dp.kind = 'register' AND dp.status = 'active'
+		         AND (rd.suspended_at IS NOT NULL
+		              OR rd.status IN ('expired', 'deleted')
+		              OR rd.expires_at < now() - make_interval(secs => ` + graceParam + `)))`
+}
+
 func (h *GuruHandler) countDirectory(ctx context.Context, like string) (int, error) {
 	var n int
 	err := h.pool.QueryRow(ctx, `
@@ -313,8 +329,9 @@ func (h *GuruHandler) countDirectory(ctx context.Context, like string) (int, err
 		FROM sites s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.status = 'published'
+		  AND `+directoryVisibleSQL("$2")+`
 		  AND (LOWER(s.name) LIKE $1 OR LOWER(u.name) LIKE $1 OR LOWER(u.email) LIKE $1)
-	`, like).Scan(&n)
+	`, like, sites.DomainGrace.Seconds()).Scan(&n)
 	return n, err
 }
 
@@ -340,6 +357,7 @@ func (h *GuruHandler) queryDirectory(ctx context.Context, like, orderBy string, 
 		JOIN users u ON u.id = s.user_id
 		LEFT JOIN articles a ON a.site_id = s.id AND a.status = 'published'
 		WHERE s.status = 'published'
+		  AND `+directoryVisibleSQL("$4")+`
 		  AND (
 		      LOWER(s.name) LIKE $1
 		      OR LOWER(u.name) LIKE $1
@@ -349,7 +367,7 @@ func (h *GuruHandler) queryDirectory(ctx context.Context, like, orderBy string, 
 		GROUP BY s.id, u.id
 		ORDER BY `+orderBy+`
 		LIMIT $2 OFFSET $3
-	`, like, limit, offset)
+	`, like, limit, offset, sites.DomainGrace.Seconds())
 	if err != nil {
 		return nil, err
 	}

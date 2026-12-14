@@ -87,6 +87,8 @@ type Handler struct {
 	// pointing ke wallet_local.MarkTopupCredited. Nil = topup feature off
 	// (ExecuteAfterPayment reject dengan error jelas).
 	onTopupPaid func(ctx context.Context, inv *invoices.Invoice) error
+
+	refunder Refunder // nil = refund admin nonaktif
 }
 
 // PricingLookup — abstraksi minimal: dapatkan retail price per TLD.
@@ -1301,6 +1303,8 @@ type domainResp struct {
 	Status         string  `json:"status"`
 	SiteID         *string `json:"site_id,omitempty"`
 	RegistrarJobID string  `json:"registrar_job_id,omitempty"`
+	// RegistryStatuses — status EPP dari sinkron terakhir (clientHold, dsb.).
+	RegistryStatuses []string `json:"registry_statuses,omitempty"`
 	// Optional enrichment untuk team view (agent/reseller):
 	ClientName  string `json:"client_name,omitempty"`
 	ClientEmail string `json:"client_email,omitempty"`
@@ -1314,6 +1318,7 @@ func domainToResp(d *Domain) domainResp {
 		RegisteredAt:   d.RegisteredAt.UTC().Format(time.RFC3339),
 		Status:         d.Status,
 		RegistrarJobID: d.RegistrarJobID,
+		RegistryStatuses: d.RegistryStatuses,
 	}
 	if d.ExpiresAt != nil {
 		out.ExpiresAt = d.ExpiresAt.UTC().Format(time.RFC3339)
@@ -1617,6 +1622,7 @@ func (h *Handler) AdminListDomains(c *fiber.Ctx) error {
 		UserEmail      string  `json:"user_email"`
 		UserName       string  `json:"user_name"`
 		PurchasedBy    *string `json:"purchased_by,omitempty"`
+		RegistryStatuses []string `json:"registry_statuses,omitempty"`
 	}
 	out := make([]row, 0, len(items))
 	for _, it := range items {
@@ -1629,6 +1635,7 @@ func (h *Handler) AdminListDomains(c *fiber.Ctx) error {
 			UserID:         it.UserID.String(),
 			UserEmail:      it.OwnerEmail,
 			UserName:       it.OwnerName,
+			RegistryStatuses: it.RegistryStatuses,
 		}
 		if it.ExpiresAt != nil {
 			r.ExpiresAt = it.ExpiresAt.UTC().Format(time.RFC3339)
@@ -1697,6 +1704,7 @@ func (h *Handler) AdminGetDomain(c *fiber.Ctx) error {
 		"registered_at":    d.RegisteredAt.UTC().Format(time.RFC3339),
 		"last_renewed_at":  formatOptTime(d.LastRenewedAt),
 		"status":           d.Status,
+		"registry_statuses": d.RegistryStatuses,
 		"registrar_job_id": d.RegistrarJobID,
 		// DNS attach: generic field names. Admin UI (Step 13) reads these.
 		"dns_attach_status":  d.DNSAttachStatus,

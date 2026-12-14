@@ -9,7 +9,7 @@
 //   - "Ada webhook yg failed batch semalam?" → sort=expires_soon status=failed
 //   - "Berapa banyak yang stuck di pending_payment?" → filter status + lihat total
 //
-// Read-only: mutasi (retry, cancel) tetap dari sisi user.
+// Mutasi admin: retry provisioning dan refund pembelian gagal.
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -24,6 +24,7 @@ import {
   ChevronLeft,
   RotateCcw,
   CalendarRange,
+  Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -47,6 +48,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { RefundDialog, type RefundTarget } from "./RefundDialog";
 
 type Row = {
   job_id: string;
@@ -72,7 +74,8 @@ const STATUS_OPTIONS = [
   { value: "pending_provisioning", label: "Diproses registrar" },
   { value: "active", label: "Aktif" },
   { value: "failed", label: "Gagal" },
-  { value: "expired", label: "Kadaluwarsa" },
+  { value: "expired", label: "Kedaluwarsa" },
+  { value: "cancelled", label: "Dibatalkan / refund" },
 ];
 
 const KIND_OPTIONS = [
@@ -120,6 +123,7 @@ export default function AdminPurchasesPage() {
   // refetchTick — bump untuk force refetch setelah retry berhasil, tanpa
   // duplicate fetchData logic.
   const [refetchTick, setRefetchTick] = useState(0);
+  const [refundTarget, setRefundTarget] = useState<RefundTarget | null>(null);
 
   async function onRetry(jobID: string, domain: string) {
     if (retrying[jobID]) return;
@@ -431,6 +435,23 @@ export default function AdminPurchasesPage() {
                             )}
                           </button>
                         )}
+                        {r.status === "failed" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRefundTarget({
+                                job_id: r.job_id,
+                                domain: r.domain,
+                                payment_method: r.payment_method,
+                              })
+                            }
+                            className="mt-1 inline-flex items-center gap-1 text-xs text-destructive underline-offset-4 hover:underline"
+                            title="Kembalikan dana pembelian yang gagal dan batalkan pembelian"
+                          >
+                            <Undo2 className="size-3" />
+                            Refund
+                          </button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -450,6 +471,15 @@ export default function AdminPurchasesPage() {
           />
         )}
       </Card>
+
+      <RefundDialog
+        target={refundTarget}
+        onClose={() => setRefundTarget(null)}
+        onDone={() => {
+          setRefundTarget(null);
+          setRefetchTick((t) => t + 1);
+        }}
+      />
     </div>
   );
 }

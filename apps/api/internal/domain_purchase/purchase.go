@@ -20,6 +20,7 @@ package domain_purchase
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -81,6 +82,10 @@ type purchaseCreatedResp struct {
 // Body: purchaseReq
 // Header: Idempotency-Key (wajib untuk cegah double-charge).
 func (h *Handler) Purchase(c *fiber.Ctx) error {
+	return h.withIdempotency(c, "domain_purchase", func() error { return h.purchase(c) })
+}
+
+func (h *Handler) purchase(c *fiber.Ctx) error {
 	// Dependency check — kalau ada yang belum wired, kasih hint clear.
 	if h.pricingRepo == nil || h.invoicesSvc == nil || h.gwRegistry == nil {
 		return httpx.Err(c, fiber.StatusServiceUnavailable, "purchase_not_ready",
@@ -219,6 +224,14 @@ func (h *Handler) Purchase(c *fiber.Ctx) error {
 	if err != nil {
 		return httpx.Err(c, fiber.StatusBadRequest, "price_not_set",
 			fmt.Sprintf("Harga TLD .%s belum di-set admin. Hubungi support.", tld))
+	}
+
+	// Cek ketersediaan di registry sebelum menagih. Tanpa ini domain yang
+	// sudah terdaftar tetap dibayar lalu gagal di EPP (uang masuk, domain tak
+	// ada), dan Retry pada pembelian itu pernah bisa mengambil alih domain
+	// milik user lain.
+	if code, msg := h.checkAvailableForPurchase(c.Context(), req.Domain); code != 0 {
+		return httpx.Err(c, code, "domain_unavailable", msg)
 	}
 
 	// Promo — validate + hitung discount sebelum invoice.CreateForRegister.
@@ -465,6 +478,9 @@ func (h *Handler) Purchase(c *fiber.Ctx) error {
 					"invoice_id", invoiceID, "error", execErr)
 				// Purchase status akan updated ke failed via ExecuteAfterPayment.
 				finalStatus = StatusFailed
+				if errors.Is(execErr, ErrExecuteInProgress) {
+					finalStatus = StatusPendingProvisioning
+				}
 			} else {
 				finalStatus = StatusActive
 			}
@@ -513,4 +529,26 @@ func buildWalletMetadata(agentID uuid.UUID, forClientID *uuid.UUID) []byte {
 		return nil
 	}
 	return b
+}
+
+// checkAvailableForPurchase — 0 kalau domain boleh dibeli; selain itu status
+// HTTP + pesan user-facing. Registry tidak bisa dihubungi = tolak (fail
+// closed): registrasinya pun akan gagal setelah user membayar.
+func (h *Handler) checkAvailableForPurchase(ctx context.Context, domain string) (int, string) {
+	res, err := h.registrar.CheckDomain(ctx, domain)
+	if err != nil || res == nil {
+		slog.Warn("purchase: cek ketersediaan gagal", "domain", domain, "error", err)
+		return fiber.StatusServiceUnavailable,
+			"Ketersediaan domain tidak bisa diperiksa saat ini. Coba lagi beberapa saat lagi."
+	}
+	for _, r := range res.Results {
+		if strings.EqualFold(r.Domain, domain) {
+			if r.Available {
+				return 0, ""
+			}
+			return fiber.StatusConflict, "Domain " + domain + " sudah terdaftar. Coba nama lain."
+		}
+	}
+	return fiber.StatusServiceUnavailable,
+		"Ketersediaan domain tidak bisa dipastikan. Coba lagi beberapa saat lagi."
 }

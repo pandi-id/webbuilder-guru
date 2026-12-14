@@ -362,9 +362,11 @@ func (r *Repo) ListByUser(ctx context.Context, userID uuid.UUID, limit int) ([]P
 	return out, rows.Err()
 }
 
-// UpdateStatus dari webhook / poll. Idempoten — kalau status baru sama, no-op.
-// Kembalikan flag `changed` supaya caller tahu perlu trigger side-effect
-// (misal create sites row saat pertama kali jadi 'active').
+// UpdateStatus dari webhook / poll. Idempoten — kalau status dan expires_at
+// sama, no-op. Kembalikan flag `changed` supaya caller tahu perlu trigger
+// side-effect (misal create sites row saat pertama kali jadi 'active').
+// expires_at baru tetap disimpan walau status tidak berubah: dulu nilai dari
+// registry terbuang karena baris sudah 'active', sehingga notifier mati.
 func (r *Repo) UpdateStatus(ctx context.Context, jobID, status, reason string, expiresAt *time.Time) (changed bool, err error) {
 	ct, err := r.pool.Exec(ctx, `
 		UPDATE domain_purchases
@@ -372,13 +374,83 @@ func (r *Repo) UpdateStatus(ctx context.Context, jobID, status, reason string, e
 		       reason = $3,
 		       expires_at = COALESCE($4, expires_at),
 		       updated_at = now()
-		 WHERE registrar_job_id = $1 AND status <> $2`,
+		 WHERE registrar_job_id = $1
+		   AND (status <> $2
+		        OR ($4::timestamptz IS NOT NULL AND expires_at IS DISTINCT FROM $4::timestamptz))`,
 		jobID, status, reason, expiresAt,
 	)
 	if err != nil {
 		return false, err
 	}
 	return ct.RowsAffected() > 0, nil
+}
+
+// MarkFailed — tandai gagal + simpan alasan, kecuali sudah active/cancelled
+// (refund). Eksekusi
+// ganda (webhook dikirim ulang selagi yang pertama berjalan) tidak boleh
+// menurunkan pembelian yang sudah sukses menjadi gagal.
+func (r *Repo) MarkFailed(ctx context.Context, jobID, reason string) error {
+	_, err := r.pool.Exec(ctx, `
+		UPDATE domain_purchases
+		   SET status = $2, reason = $3, updated_at = now()
+		 WHERE registrar_job_id = $1 AND status NOT IN ($4, $5)`,
+		jobID, StatusFailed, reason, StatusActive, StatusCancelled)
+	return err
+}
+
+// ExpireUnpaid — pembelian pending_payment yang invoice-nya sudah expired.
+// Dihitung ulang tiap putaran (bukan dari daftar ID hasil expire invoice)
+// supaya kegagalan sekali tidak meninggalkan pembelian menggantung. Baris
+// yang sudah dibayar (pending_provisioning/failed/active) tidak ikut.
+func (r *Repo) ExpireUnpaid(ctx context.Context) (int, error) {
+	// CASE menjaga cast ::uuid hanya untuk job_id berbentuk UUID (alur V2 =
+	// invoice.ID); job_id lama dari registrar-api bukan UUID.
+	ct, err := r.pool.Exec(ctx, `
+		UPDATE domain_purchases dp
+		   SET status = $1, reason = $2, updated_at = now()
+		 WHERE dp.status = $3
+		   AND EXISTS (
+		       SELECT 1 FROM invoices i
+		        WHERE i.status = 'expired'
+		          AND i.id = (CASE WHEN dp.registrar_job_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+		                           THEN dp.registrar_job_id::uuid END))`,
+		StatusExpired, "Batas waktu pembayaran habis. Silakan mulai pembelian baru.", StatusPendingPayment)
+	if err != nil {
+		return 0, err
+	}
+	return int(ct.RowsAffected()), nil
+}
+
+// HasPendingRenew — masih ada perpanjangan domain ini yang belum selesai
+// (menunggu bayar / sedang diproses). Mencegah dua perpanjangan terpisah
+// berjalan bersamaan; yang menunggu bayar berakhir lewat invoice expiry.
+func (r *Repo) HasPendingRenew(ctx context.Context, domain string) (bool, error) {
+	var ok bool
+	err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+		    SELECT 1 FROM domain_purchases
+		     WHERE domain = $1 AND kind = $2 AND status IN ($3, $4))`,
+		domain, KindRenew, StatusPendingPayment, StatusPendingProvisioning).Scan(&ok)
+	return ok, err
+}
+
+// SyncPurchaseExpiry — salin registered_domains.expires_at ke baris pembelian
+// aktif (register + renew) milik pemilik domain saat ini. Notifier dan banner
+// dashboard membaca domain_purchases.expires_at; UpdateStatus tidak bisa
+// dipakai karena no-op saat status tidak berubah. Baris pemilik lama (domain
+// pernah lepas lalu didaftarkan orang lain) sengaja tidak ikut.
+func (r *Repo) SyncPurchaseExpiry(ctx context.Context, domain string) error {
+	_, err := r.pool.Exec(ctx, `
+		UPDATE domain_purchases dp
+		   SET expires_at = rd.expires_at, updated_at = now()
+		  FROM registered_domains rd
+		 WHERE rd.name = LOWER($1)
+		   AND dp.domain = rd.name
+		   AND dp.status = 'active'
+		   AND rd.expires_at IS NOT NULL
+		   AND (dp.user_id = rd.user_id OR dp.user_id = rd.purchased_by)
+		   AND dp.expires_at IS DISTINCT FROM rd.expires_at`, domain)
+	return err
 }
 
 // AttachSite dipanggil sekali oleh handler "Buat Situs" saat user pilih

@@ -237,7 +237,10 @@ func (s *Service) SavePaymentRef(ctx context.Context, id uuid.UUID, ref string) 
 	return s.repo.SavePaymentRef(ctx, id, ref)
 }
 
-// MarkPaid — idempotent. Return nil kalau sudah paid.
+// MarkPaid — idempotent. Return nil kalau sudah paid. Invoice yang sudah
+// di-expire tetap boleh dilunasi: uangnya sudah masuk (webhook terlambat,
+// transfer manual dikonfirmasi admin), menolaknya = uang masuk tanpa layanan.
+// Invoice yang dibatalkan tetap ditolak.
 func (s *Service) MarkPaid(ctx context.Context, id uuid.UUID, paidAt time.Time, providerRef string) error {
 	return s.repo.MarkPaid(ctx, id, paidAt, providerRef)
 }

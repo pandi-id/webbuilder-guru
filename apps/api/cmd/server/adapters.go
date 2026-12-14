@@ -246,6 +246,30 @@ func (a walletDebiterAdapter) Debit(ctx context.Context, in paymentgw.WalletDebi
 	return entry.ID, nil
 }
 
+// --- refunderAdapter: wallet_local + invoices → domain_purchase.Refunder ---
+
+type refunderAdapter struct {
+	wallet   *wallet_local.Repo
+	invoices *invoices.Repo
+}
+
+func (a refunderAdapter) RefundWallet(ctx context.Context, invoiceID uuid.UUID, meta []byte) (int64, error) {
+	entry, err := a.wallet.RefundDebit(ctx, invoiceID, meta)
+	switch {
+	case errors.Is(err, wallet_local.ErrAlreadyRefunded):
+		return 0, domain_purchase.ErrRefundAlreadyDone
+	case errors.Is(err, wallet_local.ErrNoDebitForInvoice):
+		return 0, domain_purchase.ErrRefundNoDebit
+	case err != nil:
+		return 0, err
+	}
+	return entry.Delta, nil
+}
+
+func (a refunderAdapter) MarkInvoiceRefunded(ctx context.Context, invoiceID uuid.UUID) error {
+	return a.invoices.MarkRefunded(ctx, invoiceID)
+}
+
 // --- gatewayRegistryAdapter: paymentgw.Registry → domain_purchase.GatewayRegistry ---
 
 type gatewayRegistryAdapter struct{ reg *paymentgw.Registry }

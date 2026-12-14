@@ -100,6 +100,7 @@ func MountAdmin(app *fiber.App, deps Deps) {
 		// Admin retry — unblock user yang stuck (invoice paid tapi EPP fail
 		// tanpa transisi purchase status). Bypass ownership, idempotent.
 		g.Post("/registrar/purchases/:job_id/retry", deps.DomainPurchase.AdminRetry)
+		g.Post("/registrar/purchases/:job_id/refund", deps.DomainPurchase.AdminRefund)
 		// Manual sync — force-cek EPP InfoDomain + upsert ke registered_domains.
 		// Dipakai untuk purchase 'active' tapi row utama null (upsert gagal saat
 		// callback). Beda dari Retry: bypass gate terminal-status + tidak

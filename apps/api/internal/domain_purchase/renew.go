@@ -43,6 +43,10 @@ type renewReq struct {
 // Body: renewReq
 // Header: Idempotency-Key wajib.
 func (h *Handler) Renew(c *fiber.Ctx) error {
+	return h.withIdempotency(c, "domain_renew", func() error { return h.renew(c) })
+}
+
+func (h *Handler) renew(c *fiber.Ctx) error {
 	if h.pricingRepo == nil || h.invoicesSvc == nil || h.gwRegistry == nil {
 		return httpx.Err(c, fiber.StatusServiceUnavailable, "renew_not_ready",
 			"Fitur renew 2-phase belum aktif — dependencies pricing/invoices/gateway belum wired.")
@@ -117,17 +121,32 @@ func (h *Handler) Renew(c *fiber.Ctx) error {
 		return httpx.BadRequest(c, "domain tidak punya TLD valid")
 	}
 	if h.zonesRepo != nil {
+		// Ketat seperti Purchase: dulu gagal baca zona = cek dilewati diam-diam.
 		z, err := h.zonesRepo.GetByTLD(c.Context(), tld)
-		if err == nil && z != nil {
-			if !z.Active {
-				return httpx.Err(c, fiber.StatusBadRequest, "zone_disabled",
-					fmt.Sprintf("TLD .%s sementara ditutup untuk renew — hubungi admin", tld))
-			}
-			if req.Years < z.MinYears || req.Years > z.MaxYears {
-				return httpx.Err(c, fiber.StatusBadRequest, "years_out_of_range",
-					fmt.Sprintf("TLD .%s butuh renew %d-%d tahun", tld, z.MinYears, z.MaxYears))
-			}
+		if err != nil || z == nil {
+			return httpx.Err(c, fiber.StatusBadRequest, "zone_not_supported",
+				fmt.Sprintf("TLD .%s tidak didukung platform", tld))
 		}
+		if !z.Active {
+			return httpx.Err(c, fiber.StatusBadRequest, "zone_disabled",
+				fmt.Sprintf("TLD .%s sementara ditutup untuk renew — hubungi admin", tld))
+		}
+		if req.Years < z.MinYears || req.Years > z.MaxYears {
+			return httpx.Err(c, fiber.StatusBadRequest, "years_out_of_range",
+				fmt.Sprintf("TLD .%s butuh renew %d-%d tahun", tld, z.MinYears, z.MaxYears))
+		}
+	}
+
+	pending, err := h.repo.HasPendingRenew(c.Context(), domain)
+	if err != nil {
+		return httpx.Internal(c, "cek perpanjangan berjalan gagal")
+	}
+	if pending {
+		return httpx.Err(c, fiber.StatusConflict, "renew_pending",
+			"Masih ada perpanjangan domain ini yang belum selesai. Selesaikan pembayarannya, atau tunggu sampai batas waktunya habis.")
+	}
+	if code, msg := h.checkRenewEligible(c.Context(), domain, req.Years); code != 0 {
+		return httpx.Err(c, code, "renew_not_allowed", msg)
 	}
 
 	// Fetch retail_renew_price (beda dengan register).
@@ -321,6 +340,9 @@ func (h *Handler) Renew(c *fiber.Ctx) error {
 				slog.Error("renew ("+flowLabel+"): ExecuteAfterPayment failed",
 					"invoice_id", invoiceID, "error", execErr)
 				finalStatus = StatusFailed
+				if errors.Is(execErr, ErrExecuteInProgress) {
+					finalStatus = StatusPendingProvisioning
+				}
 			} else {
 				finalStatus = StatusActive
 			}

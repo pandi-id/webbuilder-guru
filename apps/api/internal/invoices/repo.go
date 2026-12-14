@@ -431,7 +431,7 @@ func (r *Repo) MarkPaid(ctx context.Context, id uuid.UUID, paidAt time.Time, pro
 		    paid_at = $2,
 		    payment_gw_ref = COALESCE($3, payment_gw_ref),
 		    updated_at = now()
-		WHERE id = $1 AND status IN ('unpaid', 'draft')
+		WHERE id = $1 AND status IN ('unpaid', 'draft', 'expired')
 	`, id, paidAt, nullIfEmpty(providerRef))
 	if err != nil {
 		return err
@@ -450,6 +450,33 @@ func (r *Repo) MarkPaid(ctx context.Context, id uuid.UUID, paidAt time.Time, pro
 	return nil
 }
 
+// ExpireOverdue — tandai expired invoice unpaid/draft yang sudah lewat due_at
+// ditambah tenggang. Transfer manual diberi tenggang lebih panjang karena
+// baru diverifikasi admin; gateway cukup pendek, sekadar menampung webhook
+// pelunasan yang datang terlambat. Return ID invoice yang di-expire.
+func (r *Repo) ExpireOverdue(ctx context.Context, gatewayGrace, manualGrace time.Duration) ([]uuid.UUID, error) {
+	rows, err := r.pool.Query(ctx, `
+		UPDATE invoices SET status = 'expired', updated_at = now()
+		 WHERE status IN ('unpaid', 'draft')
+		   AND due_at < now() - CASE WHEN payment_method = 'manual_bank'
+		                             THEN make_interval(secs => $2)
+		                             ELSE make_interval(secs => $1) END
+		RETURNING id`, gatewayGrace.Seconds(), manualGrace.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // MarkStatus — generic status setter (expired, cancelled, refund).
 // Guard transition di service layer, repo hanya apply.
 func (r *Repo) MarkStatus(ctx context.Context, id uuid.UUID, status Status) error {
@@ -463,6 +490,30 @@ func (r *Repo) MarkStatus(ctx context.Context, id uuid.UUID, status Status) erro
 		return ErrNotFound
 	}
 	return nil
+}
+
+// MarkRefunded — paid → refund. Idempotent: invoice yang sudah refund tidak
+// error, supaya refund admin yang terputus bisa diulang.
+func (r *Repo) MarkRefunded(ctx context.Context, id uuid.UUID) error {
+	var status string
+	err := r.pool.QueryRow(ctx, `
+		WITH upd AS (
+			UPDATE invoices SET status = $2, updated_at = now()
+			 WHERE id = $1 AND status = $3
+			RETURNING status)
+		SELECT COALESCE((SELECT status FROM upd), (SELECT status FROM invoices WHERE id = $1), '')`,
+		id, string(StatusRefund), string(StatusPaid)).Scan(&status)
+	if err != nil {
+		return err
+	}
+	switch Status(status) {
+	case StatusRefund:
+		return nil
+	case "":
+		return ErrNotFound
+	default:
+		return ErrInvalidStatus
+	}
 }
 
 // NextNumber — atomic generate sequential number untuk bulan ini. Format

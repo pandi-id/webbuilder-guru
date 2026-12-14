@@ -2,7 +2,9 @@ package epp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -35,6 +37,30 @@ func (p *EPPDirectProvider) RegisterDomain(ctx context.Context, req provider.Reg
 		return nil, err
 	}
 
+	res, err := p.createDomain(ctx, req, registrantHandle)
+	if errors.Is(err, provider.ErrConflict) {
+		return p.alreadyOurs(ctx, req.Domain, registrantHandle, err)
+	}
+	return res, err
+}
+
+// alreadyOurs — 2302 pada domain:create bisa berarti percobaan sebelumnya
+// (yang responsnya hilang karena timeout) sudah berhasil. Itu sukses kalau
+// registrant-nya kontak user ini; selain itu domain memang milik pihak lain.
+func (p *EPPDirectProvider) alreadyOurs(ctx context.Context, domain, registrantHandle string, conflict error) (*provider.RegisterResponse, error) {
+	info, err := p.InfoDomain(ctx, domain)
+	if err != nil || info == nil || !strings.EqualFold(info.Registrant, registrantHandle) {
+		return nil, conflict
+	}
+	slog.Info("epp: domain:create 2302 tapi registrant milik user ini — dianggap sukses",
+		"domain", domain, "registrant", info.Registrant)
+	return &provider.RegisterResponse{
+		JobID:  jobIDForRegister(strings.ToLower(info.Domain), info.CreatedAt.Format("20060102150405")),
+		Status: "active",
+	}, nil
+}
+
+func (p *EPPDirectProvider) createDomain(ctx context.Context, req provider.RegisterRequest, registrantHandle string) (*provider.RegisterResponse, error) {
 	p.c.connMu.Lock()
 	defer p.c.connMu.Unlock()
 	defer p.c.endCommand()

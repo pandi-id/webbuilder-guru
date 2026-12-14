@@ -425,9 +425,10 @@ func TestRepo_AdminList_LikeMatchesDomainAndEmail(t *testing.T) {
 		t.Fatalf("Create B: %v", err)
 	}
 
-	// Search by domain substring → hanya B.
+	// Search by domain substring → hanya B. Pakai bagian unik domain supaya
+	// baris dari run sebelumnya di DB test yang dipakai ulang tidak ikut.
 	items, total, err := repo.AdminList(ctx, AdminListFilter{
-		Like:   "%domsrch-%",
+		Like:   "%" + uniqDomain + "%",
 		Limit:  50,
 		Offset: 0,
 	})

@@ -48,6 +48,7 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { RenewDialog } from "@/components/domains/RenewDialog";
+import { domainLifecycle } from "@/components/domains/lifecycle";
 
 // DomainRow — aggregate current-state per FQDN dari tabel `domains`.
 // Beda dari Purchase (transaction log): satu row per domain, include
@@ -70,6 +71,7 @@ type DomainRow = {
   dns_zone_id?: string;
   dns_provider?: string;
   dns_provider_config_id?: string;
+  registry_statuses?: string[];
 };
 
 type Whois = {
@@ -204,6 +206,7 @@ export function DomainDetail({
   }, [domain, endpointPrefix, adminMode]);
 
   const expiryInfo = useMemo(() => formatExpiry(row?.expires_at), [row?.expires_at]);
+  const life = row ? domainLifecycle(row.status, row.expires_at, row.registry_statuses) : null;
 
   return (
     <div className="space-y-6">
@@ -217,12 +220,22 @@ export function DomainDetail({
         <h1 className="flex flex-wrap items-center gap-3 text-2xl font-bold tracking-tight">
           <Globe2 className="size-6 text-primary" />
           <code>{domain}</code>
-          {row && (
-            <Badge variant="success" className="text-xs">
-              Aktif
+          {life && (
+            <Badge variant={life.variant} className="text-xs">
+              {life.label}
             </Badge>
           )}
         </h1>
+        {life?.hint && (
+          <p
+            className={cn(
+              "mt-2 text-sm",
+              life.variant === "warning" ? "text-amber-700" : "text-destructive",
+            )}
+          >
+            {life.hint}
+          </p>
+        )}
       </div>
 
       {loading && !row && !whois && purchases.length === 0 ? (
@@ -296,7 +309,7 @@ export function DomainDetail({
                         {expiryInfo.label}
                       </div>
                     </div>
-                    {!adminMode && (
+                    {!adminMode && life?.renewable !== false && (
                       <Button size="sm" onClick={() => setRenewOpen(true)} className="gap-1.5">
                         <RefreshCw className="size-3.5" />
                         Perpanjang

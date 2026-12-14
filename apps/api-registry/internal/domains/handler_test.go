@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/webbuilder/api-registry/internal/jobs"
@@ -198,3 +199,35 @@ func TestInfo_CapabilityMissing(t *testing.T) {
 
 // Compile-time check.
 var _ = errors.Is
+
+// Retry renew setelah timeout yang ternyata sudah diproses registry: exDate
+// sudah bertambah sejak checkpoint → jangan kirim domain:renew lagi.
+func TestRenew_RetryAfterAmbiguousFailureDoesNotRenewTwice(t *testing.T) {
+	fake := provider.NewFake()
+	exp := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
+	var renews int
+	fake.InfoDomainFn = func(ctx context.Context, name string) (*provider.DomainInfo, error) {
+		return &provider.DomainInfo{Domain: name, ExpiresAt: exp}, nil
+	}
+	fake.RenewFn = func(ctx context.Context, name string, req provider.RenewRequest) (*provider.RegisterResponse, error) {
+		renews++
+		exp = exp.AddDate(req.Years, 0, 0) // registry memproses...
+		return nil, errors.New("read timeout") // ...tapi respons hilang
+	}
+	app, _ := buildApp(fake)
+	body := map[string]any{"years": 1, "idempotency_key": "inv-9"}
+	if code, _ := doJSON(t, app, "POST", "/domains/sekolahku.sch.id/renew", body); code < 400 {
+		t.Fatalf("percobaan pertama mau gagal, dapat %d", code)
+	}
+	code, resp := doJSON(t, app, "POST", "/domains/sekolahku.sch.id/renew", body)
+	if code != 202 {
+		t.Fatalf("percobaan ulang = %d %s, mau 202", code, resp)
+	}
+	if renews != 1 {
+		t.Errorf("domain:renew dikirim %d kali, mau 1", renews)
+	}
+	// Ketiga kalinya = replay hasil sukses.
+	if code, _ := doJSON(t, app, "POST", "/domains/sekolahku.sch.id/renew", body); code != 202 || renews != 1 {
+		t.Errorf("replay = %d, renews = %d", code, renews)
+	}
+}

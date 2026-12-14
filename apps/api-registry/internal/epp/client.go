@@ -198,9 +198,17 @@ func (c *Client) connectLocked(ctx context.Context) error {
 	if _, err := client.Connect(addr); err != nil {
 		return fmt.Errorf("epp: connect %s: %w", addr, err)
 	}
-	if _, err := client.Login(ctx, c.cfg.Username, c.cfg.Password); err != nil {
+	raw, err := client.Login(ctx, c.cfg.Username, c.cfg.Password)
+	if err != nil {
 		_ = client.Close()
 		return fmt.Errorf("epp: login: %w", err)
+	}
+	// Library tidak menganggap result code >= 2000 sebagai error; tanpa cek
+	// ini login yang ditolak (mis. 2200 password salah) tetap ditandai sukses
+	// dan semua perintah berikutnya gagal sampai proses di-restart.
+	if _, err := parseResponse(raw, "login", nil, nil); err != nil {
+		_ = client.Close()
+		return fmt.Errorf("epp: login ditolak: %w", err)
 	}
 	c.client = client
 	c.loggedIn = true

@@ -7,6 +7,7 @@ package domain_purchase
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/webbuilder/api/internal/audit"
 	"github.com/webbuilder/api/internal/auth"
 	"github.com/webbuilder/api/internal/httpx"
+	"github.com/webbuilder/api/internal/registrar"
 )
 
 // syncFromEPPIfActive — cek EPP registry. Kalau domain sudah ada (artinya
@@ -34,6 +36,12 @@ func (h *Handler) syncFromEPPIfActive(ctx context.Context, job *Purchase) (bool,
 		// Treat semua error sebagai "belum ada di EPP" — biar normal retry
 		// handle (ExecuteAfterPayment punya error handling sendiri).
 		return false, nil
+	}
+	// Domain ada di registry belum tentu milik pembeli ini: dulu pembelian
+	// domain milik user lain (EPP 2302) yang di-Retry langsung menjadikannya
+	// pemilik (user_id ditimpa), lengkap dengan akses NS dan renew.
+	if !strings.EqualFold(info.Registrant, registrar.RegistrantHandle(job.UserID)) {
+		return false, ErrRegisteredToOther
 	}
 	// Domain exists di EPP. Promote local ke active + upsert registered_domains.
 	d := Domain{
@@ -129,7 +137,11 @@ func (h *Handler) Retry(c *fiber.Ctx) error {
 	// karena api-registry crash saat callback), promote ke active tanpa
 	// re-execute. Cegah risk duplicate register.
 	if job.Kind == KindRegister {
-		if synced, err := h.syncFromEPPIfActive(c.Context(), job); err == nil && synced {
+		synced, err := h.syncFromEPPIfActive(c.Context(), job)
+		if errors.Is(err, ErrRegisteredToOther) {
+			return h.rejectRegisteredToOther(c, jobID)
+		}
+		if err == nil && synced {
 			h.logAudit(c.Context(), cl.UserID, audit.EventDomainRetried, "job", jobID, map[string]any{
 				"kind":        job.Kind,
 				"sync_source": "epp_info",
@@ -143,11 +155,19 @@ func (h *Handler) Retry(c *fiber.Ctx) error {
 	}
 
 	// Clear status ke pending_provisioning supaya visual reset saat retry.
-	if _, err := h.repo.UpdateStatus(c.Context(), jobID, StatusPendingProvisioning, "", nil); err != nil {
+	// Bersyarat: kalah dari refund admin yang berjalan bersamaan.
+	if ok, err := h.repo.ResetForRetry(c.Context(), jobID); err != nil {
 		return httpx.Internal(c, "status reset gagal: "+err.Error())
+	} else if !ok {
+		return httpx.Err(c, fiber.StatusConflict, "status_changed",
+			"Status pembelian berubah (mungkin sudah di-refund). Muat ulang halaman.")
 	}
 
 	if execErr := h.ExecuteAfterPayment(c.Context(), inv); execErr != nil {
+		if errors.Is(execErr, ErrExecuteInProgress) {
+			return httpx.Err(c, fiber.StatusConflict, "in_progress",
+				"Pembelian ini sedang diproses. Tunggu sebentar lalu muat ulang halaman.")
+		}
 		// Execute sudah update status ke failed dengan reason. Balikin error
 		// user-facing tapi status di DB sudah authoritative.
 		return httpx.Err(c, fiber.StatusBadGateway, "epp_execute_failed", execErr.Error())
@@ -218,7 +238,11 @@ func (h *Handler) AdminRetry(c *fiber.Ctx) error {
 	// karena api-registry crash saat callback), promote ke active tanpa
 	// re-execute. Cegah risk duplicate register.
 	if job.Kind == KindRegister {
-		if synced, err := h.syncFromEPPIfActive(c.Context(), job); err == nil && synced {
+		synced, err := h.syncFromEPPIfActive(c.Context(), job)
+		if errors.Is(err, ErrRegisteredToOther) {
+			return h.rejectRegisteredToOther(c, jobID)
+		}
+		if err == nil && synced {
 			h.logAudit(c.Context(), cl.UserID, audit.EventDomainRetried, "job", jobID, map[string]any{
 				"kind":        job.Kind,
 				"admin":       true,
@@ -233,8 +257,12 @@ func (h *Handler) AdminRetry(c *fiber.Ctx) error {
 	}
 
 	// Clear status ke pending_provisioning supaya visual reset saat retry.
-	if _, err := h.repo.UpdateStatus(c.Context(), jobID, StatusPendingProvisioning, "", nil); err != nil {
+	// Bersyarat: kalah dari refund admin yang berjalan bersamaan.
+	if ok, err := h.repo.ResetForRetry(c.Context(), jobID); err != nil {
 		return httpx.Internal(c, "status reset gagal: "+err.Error())
+	} else if !ok {
+		return httpx.Err(c, fiber.StatusConflict, "status_changed",
+			"Status pembelian berubah (mungkin sudah di-refund). Muat ulang halaman.")
 	}
 
 	if execErr := h.ExecuteAfterPayment(c.Context(), inv); execErr != nil {
@@ -291,6 +319,10 @@ func (h *Handler) AdminSyncFromEPP(c *fiber.Ctx) error {
 	}
 
 	synced, syncErr := h.syncFromEPPIfActive(c.Context(), job)
+	if errors.Is(syncErr, ErrRegisteredToOther) {
+		return httpx.Err(c, fiber.StatusConflict, "registered_to_other",
+			"Registrant domain di registry bukan kontak pemilik pembelian ini; tidak disinkronkan.")
+	}
 	if syncErr != nil {
 		return httpx.Internal(c, "sync gagal: "+syncErr.Error())
 	}
@@ -310,4 +342,16 @@ func (h *Handler) AdminSyncFromEPP(c *fiber.Ctx) error {
 		return httpx.OK(c, fiber.Map{"job_id": jobID, "status": StatusActive})
 	}
 	return httpx.OK(c, toResp(fresh))
+}
+
+// ErrRegisteredToOther — domain ada di registry tetapi registrant-nya bukan
+// kontak pembeli pembelian ini.
+var ErrRegisteredToOther = errors.New("domain terdaftar atas nama pihak lain")
+
+func (h *Handler) rejectRegisteredToOther(c *fiber.Ctx, jobID string) error {
+	msg := "Domain ini sudah terdaftar atas nama pihak lain, jadi tidak bisa diaktifkan untuk Anda. Hubungi admin untuk pengembalian dana."
+	if err := h.repo.MarkFailed(c.Context(), jobID, msg); err != nil {
+		slog.Error("retry: tandai gagal gagal", "job_id", jobID, "error", err)
+	}
+	return httpx.Err(c, fiber.StatusConflict, "registered_to_other", msg)
 }

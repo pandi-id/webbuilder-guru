@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -77,6 +78,16 @@ func (h *Handler) SiteByHost(c *fiber.Ctx) error {
 				return httpx.Err(c, fiber.StatusUnavailableForLegalReasons, code,
 					"Situs ini ditangguhkan karena pelanggaran kebijakan konten.")
 			}
+		}
+		// Domain lewat masa tenggang: renderer menampilkan halaman "domain
+		// kedaluwarsa", bukan konten lama. Gagal cek = tetap tayang; berbeda
+		// dengan penangguhan, kedaluwarsa bukan alasan untuk fail-closed.
+		expired, eerr := h.sites.DomainExpiredForHost(c.Context(), host)
+		if eerr != nil {
+			slog.Warn("site-by-host: cek kedaluwarsa gagal", "host", host, "error", eerr)
+		} else if expired {
+			return httpx.Err(c, fiber.StatusGone, "domain_expired",
+				"Domain situs ini sudah tidak aktif.")
 		}
 		return httpx.OK(c, s)
 	} else if !errors.Is(err, sites.ErrNotFound) {
@@ -309,8 +320,8 @@ func (h *Handler) TemplatePreview(c *fiber.Ctx) error {
 // TemplatePreviewByID — GET /public/template-preview-by-id/:id
 //
 // Sama seperti TemplatePreview tapi:
-//   1. Accept UUID (bukan slug) — supaya tidak bisa guess dari nama.
-//   2. TIDAK filter status — draft/archived juga accessible.
+//  1. Accept UUID (bukan slug) — supaya tidak bisa guess dari nama.
+//  2. TIDAK filter status — draft/archived juga accessible.
 //
 // Kenapa aman tanpa auth: template.ID adalah UUIDv4 dengan 122-bit entropy —
 // tidak feasible di-brute-force. Dipakai admin dashboard untuk live preview

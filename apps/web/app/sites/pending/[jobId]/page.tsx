@@ -152,7 +152,7 @@ function statusInfo(status: string, purchaseKind: string): StatusInfo {
         label: "Dibatalkan",
         hint: isRenew
           ? "Perpanjangan dibatalkan. Domain Anda tidak terpengaruh."
-          : "Pendaftaran dibatalkan sebelum pembayaran. Silakan mulai pembelian baru.",
+          : "Pendaftaran dibatalkan. Silakan mulai pembelian baru jika masih menginginkan domain ini.",
         kind: "bad",
       };
     default:
@@ -308,9 +308,12 @@ export default function PendingDomainPage() {
       // (backend proxy status baru) atau embedded di 502 message (backend
       // lama). Pattern-match message untuk cover keduanya.
       const raw = (e as Error).message;
+      // registered_to_other: domain milik pihak lain di registry — mencoba
+      // lagi tidak akan berhasil, arahkan ke admin.
       const isUnrecoverable =
         raw.toLowerCase().includes("invoice_id atau domain_row_id") ||
-        raw.toLowerCase().includes("mungkin gagal sebelum payment");
+        raw.toLowerCase().includes("mungkin gagal sebelum payment") ||
+        (e instanceof ApiError && e.code === "registered_to_other");
       if (isUnrecoverable || (e instanceof ApiError && e.status === 409)) {
         const msg = friendlyRetryConflict(raw);
         setErr(msg);
@@ -319,6 +322,12 @@ export default function PendingDomainPage() {
         if (isUnrecoverable) setRetryUnrecoverable(true);
       } else {
         setErr(raw);
+      }
+      // Status + alasan gagal terbaru (polling sudah berhenti di status akhir).
+      try {
+        setPurchase(await api<Purchase>(`/api/v1/domains/purchases/${jobId}`));
+      } catch {
+        /* biarkan pesan error di atas */
       }
     } finally {
       setRetrying(false);
@@ -542,8 +551,14 @@ export default function PendingDomainPage() {
                     </Button>
                   )}
 
-                  {/* Cancelled: user batalkan sebelum bayar. Sama seperti expired
+                  {/* Cancelled: dibatalkan sebelum bayar atau di-refund admin. Seperti expired
                       — tidak bisa retry job lama, harus create baru. */}
+                  {/* Refund admin mengisi reason (mis. dana kembali ke saldo). */}
+                  {purchase.status === "cancelled" && purchase.reason && (
+                    <p className="mt-3 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                      <strong className="text-foreground">Detail:</strong> {purchase.reason}
+                    </p>
+                  )}
                   {purchase.status === "cancelled" && (
                     <Button asChild className="mt-4 gap-2">
                       <Link href={`/sites/new-with-domain?domain=${encodeURIComponent(purchase.domain)}`}>

@@ -289,6 +289,10 @@ func main() {
 			AppBaseURL:  cfg.AppBaseURL,
 		})
 		go expiry.Run(ctx)
+
+		// Sinkron berkala dengan registry: perpanjangan langsung/auto-renew,
+		// penghapusan, dan hold di registry tidak terlihat tanpa ini.
+		go notifier.NewRegistrySync(purchaseHandler.SyncFromRegistry, 10*time.Minute, 40).Run(ctx)
 	}
 
 	googleHandler := auth.NewGoogleHandler(
@@ -452,10 +456,22 @@ func main() {
 	// gwRegistry + invoicesSvc.MarkPaid. Downstream trigger:
 	// ExecuteAfterPayment → EPP register/renew via api-registry (Fase 1c).
 	paymentWebhookHandler := paymentwh.NewHandler(gwRegistry, invoicesSvc, invoicesRepo)
+	// Invoice tak terbayar → expired (+ pembelian pending_payment-nya),
+	// supaya voucher/kuota promo yang ditahannya bebas lagi. Jalan walau
+	// registrar mati: invoice top-up wallet juga perlu berakhir.
+	invoiceExpirer := notifier.NewInvoiceExpirer(invoicesRepo.ExpireOverdue, purchaseRepo.ExpireUnpaid,
+		notifier.InvoiceExpiryConfig{}).
+		WithCleanup(func(ctx context.Context) error {
+			_, err := purchaseRepo.PruneIdempotency(ctx, 7*24*time.Hour)
+			return err
+		})
+	go invoiceExpirer.Run(ctx)
 	if purchaseHandler != nil {
 		// Wire callback: invoice paid → domain_purchase execute EPP.
 		// Skip kalau purchaseHandler nil (registrar client tidak configured).
 		paymentWebhookHandler.SetPaidCallback(purchaseHandler.ExecuteAfterPayment)
+		paymentWebhookHandler.SetExpiredCallback(purchaseRepo.ExpireUnpaid)
+
 		slog.Info("payment webhook: callback wired ke domain_purchase.ExecuteAfterPayment")
 
 		// Admin manual mark-paid (/admin/invoices/:id/mark-paid) juga harus
@@ -471,6 +487,7 @@ func main() {
 		purchaseHandler.SetInvoices(invoicesAdapter{svc: invoicesSvc, repo: invoicesRepo})
 		purchaseHandler.SetGatewayRegistry(gatewayRegistryAdapter{reg: gwRegistry})
 		purchaseHandler.SetPromos(promosAdapter{svc: promosSvc})
+		purchaseHandler.SetRefunder(refunderAdapter{wallet: walletLocalRepo, invoices: invoicesRepo})
 
 		// Inject wallet debiter ke gateway registry supaya `deposit_wallet`
 		// gateway tersedia untuk PurchaseV2 flow. WalletGateway sync-debit
