@@ -35,7 +35,7 @@ const CONTENT: Record<
     articleTitle: "Catatan dari kelas hari ini",
     articleText:
       "Sebuah kesalahan sederhana saat menulis justru membuka percakapan tentang ketelitian, konteks, dan cara kita memahami pesan.",
-    coverGrad: "linear-gradient(135deg,#dbe8f0 0%,#f4e7da 55%,#ead8d5 100%)",
+    coverGrad: "linear-gradient(135deg,#dde9e1 0%,#f4e7da 55%,#ead8d5 100%)",
   },
   bacaanku: {
     label: "Bacaanku",
@@ -45,7 +45,7 @@ const CONTENT: Record<
     articleTitle: "Ulasan bacaan",
     articleText:
       "Ada halaman yang berubah maknanya ketika dibaca dari sisi orang dewasa yang setiap hari berdiri di depan kelas.",
-    coverGrad: "linear-gradient(135deg,#f1deda 0%,#e7edf3 55%,#dbe8f0 100%)",
+    coverGrad: "linear-gradient(135deg,#f1deda 0%,#e7edf3 55%,#dde9e1 100%)",
   },
   inspirasiku: {
     label: "Inspirasiku",
@@ -85,7 +85,7 @@ const CONTENT: Record<
     articleTitle: "Pertanyaan dari pembaca",
     articleText:
       "Daripada bertanya perlu atau tidak, mari membahas: untuk siapa, untuk tujuan apa, dan dalam kondisi apa PR diberikan.",
-    coverGrad: "linear-gradient(135deg,#dfeaf1 0%,#e5edf3 55%,#f4dedb 100%)",
+    coverGrad: "linear-gradient(135deg,#dde9e1 0%,#e5edf3 55%,#f4dedb 100%)",
   },
 };
 
@@ -103,13 +103,13 @@ export function IsiWebsitePreview() {
   const c = CONTENT[active];
 
   return (
-    <div className="overflow-hidden rounded-[24px] border border-[#e6e9ef] bg-white shadow-[0_24px_60px_rgba(24,34,53,.10)]">
+    <div className="overflow-hidden rounded-[24px] border border-[#dde3dd] bg-white shadow-[0_24px_60px_rgba(19,32,26,.10)]">
       {/* Browser chrome */}
-      <div className="flex items-center gap-1.5 border-b border-[#e6e9ef] bg-[#f8f9fb] px-4 py-3.5">
-        <span className="size-2.5 rounded-full bg-[#d5d9e1]" />
-        <span className="size-2.5 rounded-full bg-[#d5d9e1]" />
-        <span className="size-2.5 rounded-full bg-[#d5d9e1]" />
-        <div className="ml-2 flex-1 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-[#7a8495] transition-all">
+      <div className="flex items-center gap-1.5 border-b border-[#dde3dd] bg-[#f3f5f2] px-4 py-3.5">
+        <span className="size-2.5 rounded-full bg-[#cfd8d1]" />
+        <span className="size-2.5 rounded-full bg-[#cfd8d1]" />
+        <span className="size-2.5 rounded-full bg-[#cfd8d1]" />
+        <div className="ml-2 flex-1 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-[#5d6b63] transition-all">
           gururatna.id/{c.slug}
         </div>
       </div>
@@ -117,14 +117,14 @@ export function IsiWebsitePreview() {
       {/* Body: sidebar + content */}
       <div className="grid gap-0 md:grid-cols-[220px_1fr]">
         {/* Sidebar with tabs */}
-        <aside className="border-b border-[#e6e9ef] bg-[#fbfaf7] p-5 md:border-b-0 md:border-r">
+        <aside className="border-b border-[#dde3dd] bg-[#f7f8f5] p-5 md:border-b-0 md:border-r">
           <div className="mb-5 flex items-center gap-3">
-            <div className="size-11 shrink-0 rounded-2xl bg-gradient-to-br from-[#eaf2fb] to-[#fce9ea]" />
+            <div className="size-11 shrink-0 rounded-2xl bg-gradient-to-br from-[#e6efe9] to-[#e6efe9]" />
             <div className="min-w-0">
-              <div className="text-sm font-extrabold leading-tight text-[#172033]">
+              <div className="text-sm font-extrabold leading-tight text-[#13201a]">
                 Bu Ratna
               </div>
-              <div className="text-[10px] leading-tight text-[#637083]">
+              <div className="text-[10px] leading-tight text-[#4b5a52]">
                 Guru Bahasa Indonesia · fiktif
               </div>
             </div>
@@ -140,8 +140,8 @@ export function IsiWebsitePreview() {
                   onClick={() => setActive(k)}
                   className={`rounded-lg px-3 py-2 text-left text-sm font-bold transition-all ${
                     isActive
-                      ? "bg-[#172033] text-white shadow-[0_10px_24px_rgba(23,32,51,.18)]"
-                      : "text-[#4c5b70] hover:bg-white hover:text-[#172033]"
+                      ? "bg-[#13201a] text-white shadow-[0_10px_24px_rgba(23,32,51,.18)]"
+                      : "text-[#4c5b70] hover:bg-white hover:text-[#13201a]"
                   }`}
                 >
                   {CONTENT[k].label}
@@ -153,28 +153,28 @@ export function IsiWebsitePreview() {
 
         {/* Content */}
         <div className="p-6 md:p-8" aria-live="polite">
-          <div className="text-[11px] font-extrabold uppercase tracking-[.13em] text-[#d73f45]">
+          <div className="text-[11px] font-extrabold uppercase tracking-[.13em] text-[#1d5c45]">
             {c.label}
           </div>
           <h3
-            className="mt-2 text-2xl font-extrabold leading-tight tracking-tight text-[#172033] sm:text-3xl"
+            className="mt-2 text-2xl font-extrabold leading-tight tracking-tight text-[#13201a] sm:text-3xl"
             style={{ fontFamily: "Georgia, serif" }}
           >
             {c.title}
           </h3>
-          <p className="mt-3 text-sm leading-relaxed text-[#637083] sm:text-base">
+          <p className="mt-3 text-sm leading-relaxed text-[#4b5a52] sm:text-base">
             {c.desc}
           </p>
 
           <div className="mt-6 grid gap-5 md:grid-cols-[1.15fr_.85fr]">
-            <article className="rounded-2xl border border-[#e6e9ef] bg-[#fbfaf7] p-5">
-              <h4 className="text-base font-extrabold text-[#172033]">
+            <article className="rounded-2xl border border-[#dde3dd] bg-[#f7f8f5] p-5">
+              <h4 className="text-base font-extrabold text-[#13201a]">
                 {c.articleTitle}
               </h4>
-              <p className="mt-2 text-sm leading-relaxed text-[#637083]">
+              <p className="mt-2 text-sm leading-relaxed text-[#4b5a52]">
                 {c.articleText}
               </p>
-              <div className="mt-4 flex items-center gap-2 text-[11px] font-bold text-[#637083]">
+              <div className="mt-4 flex items-center gap-2 text-[11px] font-bold text-[#4b5a52]">
                 <span>1.248 views</span>
                 <span>·</span>
                 <span>18 tanggapan</span>

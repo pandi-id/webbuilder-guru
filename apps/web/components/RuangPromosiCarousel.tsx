@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type PortalBanner } from "@/lib/api";
 
-// RuangPromosiCarousel — Carousel dark navy `#101d33` dengan fade+scale
+// RuangPromosiCarousel — Carousel dark navy `#10261d` dengan fade+scale
 // transition antar slide (mockup: opacity 0→1 + transform scale(1.012)→1
 // dalam 450ms). Nav white circle 42px + backdrop-blur INSIDE carousel.
 // Dots pill container di bottom dengan dark backdrop.
@@ -122,8 +122,8 @@ export function RuangPromosiCarousel() {
   if (emptyFromServer) {
     return (
       <div
-        className="relative flex aspect-[2/1] w-full flex-col items-center justify-center gap-3 overflow-hidden rounded-[26px] border border-[#e6e9ef] px-6 py-8 text-center shadow-[0_24px_60px_rgba(24,34,53,.10)]"
-        style={{ background: "#101d33" }}
+        className="relative flex aspect-[2/1] w-full flex-col items-center justify-center gap-3 overflow-hidden rounded-[26px] border border-[#dde3dd] px-6 py-8 text-center shadow-[0_24px_60px_rgba(19,32,26,.10)]"
+        style={{ background: "#10261d" }}
         role="img"
         aria-label="Belum ada banner promosi dari guru"
       >
@@ -144,8 +144,8 @@ export function RuangPromosiCarousel() {
 
   return (
     <div
-      className="relative aspect-[2/1] w-full overflow-hidden rounded-[26px] border border-[#e6e9ef] shadow-[0_24px_60px_rgba(24,34,53,.10)]"
-      style={{ background: "#101d33" }}
+      className="relative aspect-[2/1] w-full overflow-hidden rounded-[26px] border border-[#dde3dd] shadow-[0_24px_60px_rgba(19,32,26,.10)]"
+      style={{ background: "#10261d" }}
       onMouseEnter={stopTimer}
       onMouseLeave={startTimer}
       onFocus={stopTimer}

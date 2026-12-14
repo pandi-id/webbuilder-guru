@@ -36,7 +36,7 @@ export function HomeNavAuth() {
 
   if (target) {
     return (
-      <Button asChild className="gap-1.5 shadow-sm">
+      <Button asChild className="gap-1.5 rounded-full shadow-sm">
         <Link href={target}>
           <LayoutDashboard className="size-3.5" />
           Ke Portal
@@ -48,10 +48,10 @@ export function HomeNavAuth() {
 
   return (
     <>
-      <Button variant="outline" asChild>
+      <Button variant="outline" asChild className="rounded-full border-[#cfd8d1] bg-white hover:bg-[#eef3ef]">
         <Link href="/register">Daftar Gratis</Link>
       </Button>
-      <Button asChild className="gap-1.5 shadow-sm">
+      <Button asChild className="gap-1.5 rounded-full shadow-sm">
         <Link href="/login">
           Masuk
           <ArrowRight className="size-3.5" />

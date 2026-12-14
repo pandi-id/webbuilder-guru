@@ -14,6 +14,19 @@ import { NextResponse, type NextRequest } from "next/server";
 
 const IS_PROD = process.env.NODE_ENV === "production";
 
+// Origin API + wildcard domain induknya, diturunkan dari NEXT_PUBLIC_API_BASE
+// supaya build yang sama jalan di domain merek mana pun (kubaca.id,
+// literanesia.id) tanpa hardcode. api.kubaca.id → "https://api.kubaca.id https://*.kubaca.id".
+const API_SOURCES = (() => {
+  try {
+    const u = new URL(process.env.NEXT_PUBLIC_API_BASE ?? "");
+    const parent = u.hostname.split(".").slice(1).join(".");
+    return parent.includes(".") ? `${u.origin} https://*.${parent}` : u.origin;
+  } catch {
+    return "";
+  }
+})();
+
 export function proxy(req: NextRequest) {
   // Generate nonce — 16 bytes = 128 bit entropy, base64 ~22 char.
   // Crypto.randomUUID juga OK (36 char) tapi UUID visual terkesan "ID",
@@ -38,8 +51,8 @@ export function proxy(req: NextRequest) {
     `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com`,
     `img-src 'self' data: blob: https:`,
     `font-src 'self' data: https://fonts.gstatic.com`,
-    `connect-src 'self' https://api.kubaca.id https://*.kubaca.id`,
-    `frame-src 'self' https://*.kubaca.id https:`,
+    `connect-src 'self' ${API_SOURCES}`,
+    `frame-src 'self' https:`,
     `frame-ancestors 'self'`,
     `base-uri 'self'`,
     `form-action 'self'`,

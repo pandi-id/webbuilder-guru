@@ -4,9 +4,14 @@ import type { Metadata } from "next";
 import { Toaster } from "sonner";
 
 export const metadata: Metadata = {
-  title: "Web Builder — Buat website tanpa coding",
+  metadataBase: new URL("https://literanesia.id"),
+  title: "Literanesia",
   description:
-    "Buat website sekolah, UMKM, portofolio, atau blog dengan editor visual. Custom domain, SSL otomatis, dan export ke HTML/CSS/JS.",
+    "Situs pribadi ber-domain .id untuk penulis dan penggiat literasi. Terbitkan esai, cerpen, dan catatan baca tanpa coding.",
+  openGraph: {
+    siteName: "Literanesia",
+    images: ["/literanesia/buku-terbuka.jpg"],
+  },
 };
 
 // Force dynamic rendering app-wide — dashboard is per-user auth, zero SSG

@@ -48,27 +48,26 @@ export function HomeArticlesSection() {
   const [featured, ...rest] = items;
 
   return (
-    <section id="artikel-platform" className="border-t border-[#e6e9ef] bg-white">
+    <section id="artikel-platform" className="border-t border-[#dde3dd] bg-white">
       <div className="mx-auto max-w-6xl px-6 py-20 sm:py-24">
         <div className="mb-10 flex flex-col justify-between gap-4 md:flex-row md:items-end">
           <div className="max-w-2xl">
-            <div className="mb-3 inline-flex items-center gap-2.5 text-xs font-extrabold uppercase tracking-[.13em] text-[#285f9e]">
-              <span className="h-0.5 w-6 rounded-full bg-current" />
+            <div className="mb-3 inline-flex items-center text-sm font-medium text-[#1d5c45]">
               Blog Platform
             </div>
-            <h2 className="text-[clamp(1.75rem,3.5vw,2.75rem)] font-extrabold leading-tight tracking-tight text-[#172033]"
+            <h2 className="text-[clamp(1.75rem,3.5vw,2.75rem)] font-[family-name:var(--font-lit-serif)] font-medium leading-[1.1] tracking-[-0.015em] text-[#13201a]"
               style={{ fontFamily: "Georgia, serif" }}
             >
               Bacaan singkat, gagasan panjang
             </h2>
-            <p className="mt-3 text-sm text-[#637083] sm:text-base">
+            <p className="mt-3 text-sm text-[#4b5a52] sm:text-base">
               Tutorial, cerita, dan tips dari tim Web Builder untuk membantu
               perjalanan digital Anda.
             </p>
           </div>
           <Link
             href="/artikel"
-            className="inline-flex items-center gap-1 text-sm font-extrabold text-[#d73f45] transition hover:translate-x-0.5"
+            className="inline-flex items-center gap-1 text-sm font-extrabold text-[#1d5c45] transition hover:translate-x-0.5"
           >
             Lihat semua artikel
             <ArrowRight className="size-4" />
@@ -79,7 +78,7 @@ export function HomeArticlesSection() {
           {/* Featured artikel — dark navy card */}
           <Link
             href={`/artikel/${featured.slug}`}
-            className="group flex min-h-[320px] flex-col justify-end overflow-hidden rounded-[22px] bg-gradient-to-br from-[#172033] to-[#233b60] p-8 text-white transition hover:shadow-2xl"
+            className="group flex min-h-[320px] flex-col justify-end overflow-hidden rounded-[22px] bg-gradient-to-br from-[#13201a] to-[#174a37] p-8 text-white transition hover:shadow-2xl"
           >
             <div className="mb-4 flex flex-wrap items-center gap-2">
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${categoryColor(featured.category)}`}>
@@ -116,9 +115,9 @@ export function HomeArticlesSection() {
               <Link
                 key={a.id}
                 href={`/artikel/${a.slug}`}
-                className="group flex items-start gap-4 rounded-[18px] border border-[#e6e9ef] bg-white p-4 transition hover:-translate-y-0.5 hover:border-[#d4dce8] hover:shadow-md"
+                className="group flex items-start gap-4 rounded-[18px] border border-[#dde3dd] bg-white p-4 transition hover:-translate-y-0.5 hover:border-[#cfd8d1] hover:shadow-md"
               >
-                <div className="flex size-14 shrink-0 items-center justify-center rounded-[13px] bg-gradient-to-br from-[#eaf2fb] to-[#fce9ea] text-[#285f9e]">
+                <div className="flex size-14 shrink-0 items-center justify-center rounded-[13px] bg-gradient-to-br from-[#e6efe9] to-[#e6efe9] text-[#1d5c45]">
                   <BookOpen className="size-5" />
                 </div>
                 <div className="min-w-0">
@@ -128,12 +127,12 @@ export function HomeArticlesSection() {
                     </span>
                   </div>
                   <h3
-                    className="line-clamp-2 text-[15px] font-bold leading-tight text-[#172033]"
+                    className="line-clamp-2 text-[15px] font-bold leading-tight text-[#13201a]"
                     style={{ fontFamily: "Georgia, serif" }}
                   >
                     {a.title}
                   </h3>
-                  <p className="mt-1 line-clamp-1 text-xs text-[#637083]">
+                  <p className="mt-1 line-clamp-1 text-xs text-[#4b5a52]">
                     {a.excerpt}
                   </p>
                 </div>

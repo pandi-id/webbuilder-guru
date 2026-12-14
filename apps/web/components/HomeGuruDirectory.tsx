@@ -59,14 +59,13 @@ export function HomeGuruDirectory() {
       {/* Directory head — heading kiri + tools kanan (count + sort control) */}
       <div className="mb-9 flex flex-col justify-between gap-6 md:flex-row md:items-end">
         <div className="max-w-2xl">
-          <div className="mb-4 inline-flex items-center gap-2.5 text-xs font-extrabold uppercase tracking-[.13em] text-[#285f9e]">
-            <span className="h-0.5 w-6 rounded-full bg-current" />
+          <div className="mb-4 inline-flex items-center text-sm font-medium text-[#1d5c45]">
             Komunitas Guru
           </div>
-          <h2 className="text-[clamp(2rem,4vw,3.35rem)] font-extrabold leading-tight tracking-tight text-[#172033]">
+          <h2 className="text-[clamp(2rem,4vw,3.35rem)] font-[family-name:var(--font-lit-serif)] font-medium leading-[1.1] tracking-[-0.015em] text-[#13201a]">
             Guru yang Sudah Bergabung
           </h2>
-          <p className="mt-4 text-base text-[#637083]">
+          <p className="mt-4 text-base text-[#4b5a52]">
             Temukan website pribadi guru dan lihat bagaimana pengalaman, karya,
             serta pengetahuan mereka dibagikan melalui rumah digital
             masing-masing.
@@ -75,11 +74,11 @@ export function HomeGuruDirectory() {
         <div className="flex flex-wrap items-center justify-end gap-3">
           <Link
             href="/guru"
-            className="whitespace-nowrap text-[.82rem] font-extrabold text-[#285f9e] underline underline-offset-4 hover:text-[#172033]"
+            className="whitespace-nowrap text-[.82rem] font-extrabold text-[#1d5c45] underline underline-offset-4 hover:text-[#13201a]"
           >
             Lihat semua guru →
           </Link>
-          <div className="inline-flex gap-1 rounded-[13px] border border-[#e6e9ef] bg-white p-1 shadow-[0_10px_30px_rgba(24,34,53,.06)]">
+          <div className="inline-flex gap-1 rounded-[13px] border border-[#dde3dd] bg-white p-1 shadow-[0_10px_30px_rgba(19,32,26,.06)]">
             <SortTab
               active={sort === "popular"}
               onClick={() => setSort("popular")}
@@ -100,16 +99,16 @@ export function HomeGuruDirectory() {
           {Array.from({ length: CARD_COUNT }).map((_, i) => (
             <div
               key={i}
-              className="h-[135px] animate-pulse rounded-[22px] border border-[#e6e9ef] bg-white"
+              className="h-[135px] animate-pulse rounded-[22px] border border-[#dde3dd] bg-white"
             />
           ))}
         </div>
       ) : err ? (
-        <div className="rounded-[22px] border border-[#e6e9ef] bg-white p-8 text-center text-sm text-[#637083]">
+        <div className="rounded-[22px] border border-[#dde3dd] bg-white p-8 text-center text-sm text-[#4b5a52]">
           Gagal memuat direktori guru: {err}
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-[22px] border border-[#e6e9ef] bg-white p-8 text-center text-sm text-[#637083]">
+        <div className="rounded-[22px] border border-[#dde3dd] bg-white p-8 text-center text-sm text-[#4b5a52]">
           Belum ada guru yang bergabung. Jadilah yang pertama!
         </div>
       ) : (
@@ -138,8 +137,8 @@ function SortTab({
       onClick={onClick}
       className={
         active
-          ? "min-h-[38px] rounded-[10px] bg-[#285f9e] px-3.5 text-[.8rem] font-extrabold text-white shadow-[0_8px_18px_rgba(40,95,158,.18)] flex items-center"
-          : "min-h-[38px] rounded-[10px] bg-transparent px-3.5 text-[.8rem] font-extrabold text-[#647286] hover:bg-[#f4f7fb] flex items-center"
+          ? "min-h-[38px] rounded-[10px] bg-[#1d5c45] px-3.5 text-[.8rem] font-extrabold text-white shadow-[0_8px_18px_rgba(29,92,69,.18)] flex items-center"
+          : "min-h-[38px] rounded-[10px] bg-transparent px-3.5 text-[.8rem] font-extrabold text-[#4b5a52] hover:bg-[#eef3ef] flex items-center"
       }
     >
       {label}
@@ -156,8 +155,8 @@ function TeacherCard({ t }: { t: TeacherDirectoryItem }) {
     .join("");
   const domainURL = t.domain ? `https://${t.domain}` : "#";
   return (
-    <article className="group grid grid-cols-[94px_1fr] items-center gap-[18px] rounded-[22px] border border-[#e6e9ef] bg-white p-5 shadow-[0_10px_30px_rgba(24,34,53,.06)] transition-all duration-[.22s] hover:-translate-y-1 hover:border-[#d4dce8] hover:shadow-[0_24px_60px_rgba(24,34,53,.10)]">
-      <div className="grid aspect-square size-[94px] place-items-center overflow-hidden rounded-[18px] border border-[#1f3656]/8 bg-gradient-to-br from-[#edf4fb] to-[#f9ecee] text-2xl font-black text-[#285f9e]">
+    <article className="group grid grid-cols-[94px_1fr] items-center gap-[18px] rounded-[22px] border border-[#dde3dd] bg-white p-5 shadow-[0_10px_30px_rgba(19,32,26,.06)] transition-all duration-[.22s] hover:-translate-y-1 hover:border-[#cfd8d1] hover:shadow-[0_24px_60px_rgba(19,32,26,.10)]">
+      <div className="grid aspect-square size-[94px] place-items-center overflow-hidden rounded-[18px] border border-[#1f3656]/8 bg-gradient-to-br from-[#e6efe9] to-[#eef3ef] text-2xl font-black text-[#1d5c45]">
         {t.profile_image ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -173,19 +172,19 @@ function TeacherCard({ t }: { t: TeacherDirectoryItem }) {
       </div>
       <div className="min-w-0">
         <div className="mb-1 flex items-center gap-2">
-          <h3 className="m-0 text-[1.03rem] font-extrabold leading-tight tracking-[-.025em] text-[#172033]">
+          <h3 className="m-0 text-[1.03rem] font-extrabold leading-tight tracking-[-.025em] text-[#13201a]">
             {t.name || "Guru"}
           </h3>
           {t.is_new && (
-            <span className="inline-flex rounded-full bg-[#fff1f2] px-[7px] py-[3px] text-[.58rem] font-black uppercase tracking-[.07em] text-[#d73f45]">
+            <span className="inline-flex rounded-full bg-[#eef3ef] px-[7px] py-[3px] text-[.58rem] font-black uppercase tracking-[.07em] text-[#1d5c45]">
               Baru
             </span>
           )}
         </div>
-        <div className="mb-2.5 text-[.75rem] font-bold text-[#748094]">
+        <div className="mb-2.5 text-[.75rem] font-bold text-[#5d6b63]">
           {t.subject_or_field || "Guru Indonesia"}
         </div>
-        <div className="mb-3 flex min-w-0 items-center gap-[7px] text-[.8rem] font-extrabold text-[#285f9e]">
+        <div className="mb-3 flex min-w-0 items-center gap-[7px] text-[.8rem] font-extrabold text-[#1d5c45]">
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -199,7 +198,7 @@ function TeacherCard({ t }: { t: TeacherDirectoryItem }) {
           <span className="truncate">{t.domain || "—"}</span>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[.72rem] font-bold text-[#748094]">
+          <span className="inline-flex items-center gap-1.5 text-[.72rem] font-bold text-[#5d6b63]">
             <svg
               viewBox="0 0 24 24"
               fill="none"
@@ -217,7 +216,7 @@ function TeacherCard({ t }: { t: TeacherDirectoryItem }) {
             target={t.domain ? "_blank" : undefined}
             rel={t.domain ? "noopener noreferrer" : undefined}
             aria-label={`Kunjungi website ${t.name}`}
-            className="inline-flex items-center gap-1 text-[.75rem] font-extrabold text-[#d73f45] transition-transform hover:translate-x-0.5"
+            className="inline-flex items-center gap-1 text-[.75rem] font-extrabold text-[#1d5c45] transition-transform hover:translate-x-0.5"
           >
             Kunjungi
             <svg
